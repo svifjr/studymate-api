@@ -48,6 +48,34 @@ The rest of the run is in [docs/screenshots](docs/screenshots): register, log in
 
 ## Quickstart
 
+### Windows (PowerShell)
+
+```powershell
+git clone https://github.com/svifjr/studymate-api.git
+cd studymate-api
+
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+
+pip install -r requirements.txt
+
+# a random signing key instead of the development default
+$env:STUDYMATE_JWT_SECRET = python -c "import secrets; print(secrets.token_urlsafe(48))"
+
+uvicorn app.main:app --reload
+```
+
+If PowerShell refuses to run the activation script, saying running scripts is disabled on this system, allow it for that one window:
+
+```powershell
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+.\.venv\Scripts\Activate.ps1
+```
+
+`-Scope Process` covers the current PowerShell window only and is gone when you close it, so nothing on the machine changes. In `cmd.exe` instead of PowerShell, activate with `.venv\Scripts\activate.bat`. If `python` is not on your PATH, use `py -3` wherever `python` appears above.
+
+### Linux and macOS
+
 ```bash
 git clone https://github.com/svifjr/studymate-api.git
 cd studymate-api
