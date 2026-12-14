@@ -30,6 +30,11 @@
 
 * { box-sizing: border-box; }
 
+/* Keyboard focus is always visible: the sheets, the language menu, the quiz
+   options and the file button are all reachable by tab. */
+:focus-visible { outline: 3px solid var(--indigo); outline-offset: 2px; border-radius: 8px; }
+body[data-screen="focus"] :focus-visible { outline-color: var(--amber); }
+
 html, body { height: 100%; }
 
 body {
@@ -450,6 +455,7 @@ body[data-screen="focus"] .tabbar { display: none; }
   font-size: 15px;
 }
 .composer input:focus { outline: none; }
+.composer input:focus-visible { outline: 3px solid var(--indigo); outline-offset: 2px; border-radius: 10px; }
 @media (min-width: 860px) {
   .tutor { height: calc(100vh - 120px); }
   .tutor-head h1 { font-size: 28px; }

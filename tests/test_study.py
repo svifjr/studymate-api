@@ -376,3 +376,11 @@ def test_a_batch_is_capped(client, auth):
     response = client.post("/documents/batch", headers=auth, files=many)
     assert response.status_code == 400
     assert response.json()["error"]["code"] == "too_many_files"
+
+
+def test_a_batch_at_the_cap_is_accepted(client, auth):
+    at_cap = [("files", (f"lecture-{index}.pdf", build_pdf([["Cells divide during mitosis."]]), "application/pdf")) for index in range(20)]
+    response = client.post("/documents/batch", headers=auth, files=at_cap)
+    assert response.status_code == 201, response.text
+    assert len(response.json()["accepted"]) == 20
+    assert response.json()["rejected"] == []

@@ -140,6 +140,10 @@ async function api(path, options) {
     const payload = (data && data.error) || {};
     if (response.status === 401 && state.token) {
       signOutLocal();
+      if (state.route !== 'welcome') {
+        state.route = 'welcome';
+        render();
+      }
     }
     throw new ApiError(payload.code || 'generic', payload.message, payload.details);
   }
@@ -172,7 +176,10 @@ async function boot() {
       state.user = null;
     }
   }
-  await go(state.user ? 'home' : 'welcome');
+  // Reloading keeps the screen you were on instead of dropping you at home.
+  const wanted = (location.hash || '').replace('#/', '');
+  const screens = ['home', 'focus', 'tutor', 'quiz'];
+  await go(state.user ? (screens.includes(wanted) ? wanted : 'home') : 'welcome');
 }
 
 /* ---------- navigation ---------- */
@@ -181,6 +188,9 @@ async function go(route) {
   state.route = route;
   state.langMenu = false;
   state.sheets = [];
+  if (state.user && location.hash !== '#/' + route) {
+    history.replaceState(null, '', '#/' + route);
+  }
   if (state.user) {
     if (route === 'home') await loadHome();
     if (route === 'focus') await loadFocus();
@@ -259,6 +269,8 @@ function render() {
 
 function renderLayer() {
   const layer = document.getElementById('layer');
+  const app = document.getElementById('app');
+  if (app) app.inert = state.sheets.length > 0 || state.langMenu;
   let html = '';
   if (state.langMenu) html += viewLangMenu();
   html += '<button class="lang-pill' + (state.user ? ' in-app' : '') + (document.body.dataset.screen === 'focus' || !state.user ? ' on-dark' : '') +
@@ -892,7 +904,7 @@ function viewSheet(sheet) {
     body =
       '<form id="upload-form" class="field">' +
       '<div class="field"><label for="upload-file">' + esc(t('library_upload_title')) + '</label>' +
-      '<label class="btn btn-ghost btn-block" id="upload-label" for="upload-file">' + esc(t('choose_file')) + '</label>' +
+      '<button type="button" class="btn btn-ghost btn-block" id="upload-label" data-act="pick-file">' + esc(t('choose_file')) + '</button>' +
       '<input class="file-input file-hidden" id="upload-file" type="file" accept="application/pdf,.pdf" multiple></div>' +
       '<div class="form-hint">' + esc(t('upload_batch_hint')) + '</div>' +
       '<div class="field"><label for="upload-subject">' + esc(t('subject_pick')) + '</label>' +
@@ -1229,6 +1241,11 @@ document.addEventListener('click', async (event) => {
     afterRender();
     return;
   }
+  if (act === 'pick-file') {
+    const input = document.getElementById('upload-file');
+    if (input) input.click();
+    return;
+  }
   if (act === 'open-library') {
     if (!state.docs.length) await loadHome();
     return openSheet({ kind: 'library' });
@@ -1339,6 +1356,17 @@ document.addEventListener('click', async (event) => {
     state.quiz.done = false;
     state.quiz.attempt = null;
     return render();
+  }
+});
+
+document.addEventListener('keydown', (event) => {
+  if (event.key !== 'Escape') return;
+  if (state.sheets.length) {
+    closeSheets();
+    render();
+  } else if (state.langMenu) {
+    state.langMenu = false;
+    renderLayer();
   }
 });
 

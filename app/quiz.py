@@ -32,7 +32,7 @@ logger = logging.getLogger("studymate")
 MAX_QUESTIONS = 20
 BLANK = "____"
 
-_WORD_RE = re.compile(r"[A-Za-z\u0600-\u06FF][A-Za-z\u0600-\u06FF'\u2019-]*")
+_WORD_RE = re.compile(r"[A-Za-z\u0621-\u064A\u0660-\u0669\u066E-\u06D3\u06FA-\u06FF][A-Za-z\u0621-\u064A\u0660-\u0669\u066E-\u06D3\u06FA-\u06FF'\u2019-]*")
 _SENTENCE_SPLIT = re.compile(r"(?<=[.!?؟])\s+|\n+")
 
 # Function words in both scripts. A blank on one of these teaches nothing.
@@ -129,23 +129,41 @@ def _blank_out(sentence: str, term: str) -> str:
     return pattern.sub(BLANK, sentence)
 
 
+_ARABIC_PREFIXES = "وفبلك"
+
+
+def _option_key(word: str) -> str:
+    """What makes two options the same answer.
+
+    Arabic attaches short prefixes to words, so "والتيار" and "التيار" are the
+    same word to a student. Offering both as different options makes a question
+    unfair, so they collapse to one key here.
+    """
+    key = word.strip().lower()
+    if any("\u0600" <= character <= "\u06FF" for character in key) and len(key) > 4 and key[0] in _ARABIC_PREFIXES:
+        key = key[1:]
+    return key
+
+
 def _distractors(
     answer_key: str, sentence: str, vocabulary: dict[str, tuple[int, str]], rng: random.Random
 ) -> list[str]:
-    in_sentence = {word.lower() for word in _words(sentence)}
+    in_sentence = {_option_key(word) for word in _words(sentence)}
+    answer_option = _option_key(answer_key)
     length = len(answer_key)
-    pool = [
-        surface
-        for key, (count, surface) in vocabulary.items()
-        if key != answer_key and key not in in_sentence and count >= 2 and length * 0.5 <= len(key) <= length * 2.0
-    ]
+    def usable(key: str, surface: str, minimum: int) -> bool:
+        return (
+            _option_key(key) != answer_option
+            and _option_key(key) not in in_sentence
+            and vocabulary[key][0] >= minimum
+            and length * 0.4 <= len(key) <= length * 2.5
+        )
+
+    pool = sorted({surface for key, (count, surface) in vocabulary.items() if usable(key, surface, 2)})
     if len(pool) < 3:
-        pool = [
-            surface
-            for key, (count, surface) in vocabulary.items()
-            if key != answer_key and key not in in_sentence and length * 0.4 <= len(key) <= length * 2.5
-        ]
-    pool = sorted(set(pool))
+        pool = sorted({surface for key, (count, surface) in vocabulary.items() if usable(key, surface, 1)})
+    seen: set[str] = set()
+    pool = [word for word in pool if not (_option_key(word) in seen or seen.add(_option_key(word)))]
     if len(pool) < 3:
         return []
     return rng.sample(pool, 3)
@@ -168,11 +186,14 @@ def build_quiz(sources: list[QuizSource], count: int = 5, seed: str = "") -> Qui
             if source.chunk_id == first_chunk and position == 0 and _looks_like_a_heading(sentence):
                 continue
             words = [word for word in _words(sentence) if len(word) >= 4]
-            if not 6 <= len(words) <= 45:
+            if not 5 <= len(words) <= 45:
                 continue
             best: tuple[int, int, str] | None = None
-            for word in words:
+            for position_in_sentence, word in enumerate(words):
                 key = word.lower()
+                # A blank as the very first word reads like a broken sentence.
+                if position_in_sentence == 0:
+                    continue
                 if key in STOPWORDS or key not in vocabulary:
                     continue
                 seen = vocabulary[key][0]
@@ -191,6 +212,10 @@ def build_quiz(sources: list[QuizSource], count: int = 5, seed: str = "") -> Qui
             prompt = _blank_out(sentence, term)
             if BLANK not in prompt:
                 continue
+            # The answer must not still be sitting in the question: a sentence
+            # that says "the current equals ... the current" gives it away.
+            if _option_key(term) in {_option_key(word) for word in _words(prompt)}:
+                continue
             candidates.append((source, position, prompt, sentence + "\u0000" + term))
 
     if not candidates:
@@ -207,7 +232,12 @@ def build_quiz(sources: list[QuizSource], count: int = 5, seed: str = "") -> Qui
         options = _distractors(term.lower(), sentence, vocabulary, rng)
         if not options:
             continue
-        choices = [term, *options]
+        choices = [term]
+        for option in options:
+            if _option_key(option) not in {_option_key(item) for item in choices}:
+                choices.append(option)
+        if len(choices) != 4:
+            continue
         rng.shuffle(choices)
         correct_index = choices.index(term)
         seen_prompts.add(prompt)

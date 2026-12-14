@@ -6,7 +6,12 @@ import math
 import re
 from dataclasses import dataclass
 
-_WORD = re.compile(r"[a-z0-9]+")
+# Latin and Arabic in one pattern: an Arabic lecture is tokenised the same way
+# an English one is, which it was not before.
+_WORD = re.compile(r"[a-z0-9\u0621-\u064A\u0660-\u0669\u066E-\u06D3\u06FA-\u06FF]+")
+
+# Harakat, tatweel and the Quranic marks: stripped before matching.
+_ARABIC_MARKS = re.compile(r"[\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06ED\u0640]")
 
 STOPWORDS = frozenset(
     """
@@ -20,12 +25,51 @@ STOPWORDS = frozenset(
     where which while who whom why will with would you your yours yourself
     yourselves please tell give show explain
     """.split()
+    # Arabic function words, so a question like "ما هو قانون أوم؟" is matched on
+    # "قانون" and "أوم" rather than on "ما" and "هو".
+    + """
+    أو او إلى الى أن ان إن انا احنا التي الذي الذين التى هذه هذا تلك ذلك هو هي هم هن
+    أنت انت أنتم نحن كان كانت يكون تكون وقد قد لقد كل بعض غير بين بعد قبل حيث كما
+    لكن ثم إذا اذا حتى عند لدى ليس ليست وهو وهي ولا وما ومن وفي وعلى أي اي كذلك
+    أيضا أيضاً فقط جدا هناك هنا الآن الان عليه عليها فيه فيها منه منها له لها به بها
+    عن في من على ما لا لم لن هل كيف متى اين أين ماذا لماذا
+    """.split()
 )
+
+
+def _is_arabic(token: str) -> bool:
+    return any("\u0600" <= character <= "\u06FF" for character in token)
+
+
+def normalize_arabic(token: str) -> str:
+    """Fold the forms of alef, ta marbuta and ya that are written differently.
+
+    "المحاضرة" and "محاضره" then match, which is what a student typing quickly
+    expects. Diacritics and the tatweel are dropped first.
+    """
+    token = _ARABIC_MARKS.sub("", token)
+    token = (
+        token.replace("أ", "ا")
+        .replace("إ", "ا")
+        .replace("آ", "ا")
+        .replace("ٱ", "ا")
+        .replace("ى", "ي")
+        .replace("ة", "ه")
+    )
+    return token
 
 
 def stem(token: str) -> str:
     """Very small plural stripper, so "hours" and "hour" match each other."""
     if len(token) <= 3:
+        return token
+    if _is_arabic(token):
+        # Light Arabic stemming: drop the definite article and the plural ending,
+        # and stop there so unrelated words are not merged.
+        if len(token) > 5 and token.startswith("ال"):
+            token = token[2:]
+        if len(token) > 5 and token.endswith(("ات", "ون", "ين")):
+            token = token[:-2]
         return token
     if token.endswith("ies") and len(token) > 4:
         return token[:-3] + "y"
@@ -38,11 +82,13 @@ def stem(token: str) -> str:
 
 def tokenize(text: str) -> list[str]:
     """Lowercase, stemmed word tokens with stopwords and single characters removed."""
-    return [
-        stem(token)
-        for token in _WORD.findall(text.lower())
-        if token not in STOPWORDS and len(token) > 1
-    ]
+    tokens = []
+    for token in _WORD.findall(text.lower()):
+        token = normalize_arabic(token) if _is_arabic(token) else token
+        if token in STOPWORDS or len(token) < 2:
+            continue
+        tokens.append(stem(token))
+    return tokens
 
 
 @dataclass(frozen=True)

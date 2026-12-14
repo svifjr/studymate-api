@@ -36,7 +36,7 @@ NOT_FOUND_ANSWER = (
     "Try rephrasing the question, or upload the notes that cover it."
 )
 
-_SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+")
+_SENTENCE_SPLIT = re.compile(r"(?<=[.!?\u061F])\s+")
 _MAX_SNIPPET_CHARS = 320
 
 # Words that ask for something rather than name it. They are dropped before
