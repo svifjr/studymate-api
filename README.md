@@ -10,6 +10,32 @@ PDF upload -> per-page text extraction -> overlapping chunks -> BM25 index
 question -> tokenize -> rank chunks -> pick answer sentences -> cited answer
 ```
 
+## Demo
+
+A 43 second recording of the real flow against the running app, using the sample PDF in `examples/`. No mockups: every response in it came from the server.
+
+![StudyMate API demo: register, log in, upload a lecture PDF, ask a question, read the cited answer](docs/demo.gif)
+
+The full video is [docs/demo.mp4](docs/demo.mp4). The screenshots below are frames from the same run.
+
+**The API surface**, with the bearer scheme described:
+
+![Swagger UI showing the StudyMate API endpoints](docs/screenshots/01-swagger-docs.png)
+
+**Uploading a lecture PDF**, and the ingestion response that follows:
+
+![Upload response](docs/screenshots/04-upload.png)
+
+**A question the notes answer**, with a citation naming the page and the source sentence:
+
+![Cited answer](docs/screenshots/06-answer-cited.png)
+
+**A question the notes do not answer**, which returns `grounded: false` with no citations:
+
+![No answer](docs/screenshots/07-no-answer.png)
+
+The rest of the run is in [docs/screenshots](docs/screenshots): register, log in, and the document reaching `ready`.
+
 ## What it does
 
 - **Accounts.** Register with an email and password, log in, get a JWT. Every document and every question belongs to exactly one account, and one account can never read another's documents.
@@ -357,6 +383,10 @@ tests/
   test_units.py  the pieces under it
 examples/
   sample-lecture.pdf
+docs/
+  demo.mp4       screen recording of the flow, 43 seconds
+  demo.gif       the same recording, for the README
+  screenshots/   the stills used above
 ```
 
 ## Design decisions and limits
