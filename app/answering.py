@@ -29,6 +29,8 @@ from .retrieval import ScoredChunk, stem, tokenize
 
 logger = logging.getLogger("studymate")
 
+LANGUAGE_NAMES = {"ar": "Arabic", "en": "English", "es": "Spanish", "fr": "French"}
+
 NOT_FOUND_ANSWER = (
     "I could not find an answer to that in your uploaded documents. "
     "Try rephrasing the question, or upload the notes that cover it."
@@ -101,7 +103,11 @@ class ExtractiveAnswerer:
         self.min_relative_score = min_relative_score
         self.min_coverage = min_coverage
 
-    def answer(self, question: str, ranked: list[ScoredChunk]) -> AnswerResult:
+    def answer(
+        self, question: str, ranked: list[ScoredChunk], language: str | None = None
+    ) -> AnswerResult:
+        # The quoted answer is the student's own sentence, so it stays in the
+        # language of the document whatever language the interface is in.
         if not ranked:
             return not_found(self.name)
 
@@ -264,7 +270,12 @@ class ChatCompletionsAnswerer:
         self.name = provider_name
         self.min_answer_chars = min_answer_chars
 
-    def _build_payload(self, question: str, ranked: list[ScoredChunk]) -> dict:
+    def _build_payload(
+        self, question: str, ranked: list[ScoredChunk], language: str | None = None
+    ) -> dict:
+        system_prompt = self.SYSTEM_PROMPT
+        if language in LANGUAGE_NAMES:
+            system_prompt += f" Write the answer in {LANGUAGE_NAMES[language]}."
         blocks = []
         for index, item in enumerate(ranked, start=1):
             blocks.append(
@@ -274,7 +285,7 @@ class ChatCompletionsAnswerer:
             "model": self.model,
             "temperature": 0,
             "messages": [
-                {"role": "system", "content": self.SYSTEM_PROMPT},
+                {"role": "system", "content": system_prompt},
                 {
                     "role": "user",
                     "content": "Context passages:\n\n"
@@ -325,10 +336,14 @@ class ChatCompletionsAnswerer:
                 f"model provider call failed: {exc}.{self._hint()}"
             ) from None
 
-    def answer(self, question: str, ranked: list[ScoredChunk]) -> AnswerResult:
+    def answer(
+        self, question: str, ranked: list[ScoredChunk], language: str | None = None
+    ) -> AnswerResult:
         if not ranked:
             return not_found(self.name)
-        response = self._post_json("/chat/completions", self._build_payload(question, ranked))
+        response = self._post_json(
+            "/chat/completions", self._build_payload(question, ranked, language)
+        )
         try:
             text = response["choices"][0]["message"]["content"].strip()
         except (KeyError, IndexError, TypeError, AttributeError):
@@ -382,12 +397,14 @@ class FallbackAnswerer:
         self.fallback = fallback
         self.name = f"{getattr(primary, 'name', 'primary')} (fallback: extractive)"
 
-    def answer(self, question: str, ranked: list[ScoredChunk]) -> AnswerResult:
+    def answer(
+        self, question: str, ranked: list[ScoredChunk], language: str | None = None
+    ) -> AnswerResult:
         try:
-            return self.primary.answer(question, ranked)  # type: ignore[attr-defined]
+            return self.primary.answer(question, ranked, language=language)  # type: ignore[attr-defined]
         except AnswererError as exc:
             logger.warning("Primary answerer failed, falling back to extractive: %s", exc)
-            result = self.fallback.answer(question, ranked)
+            result = self.fallback.answer(question, ranked, language=language)
             result.provider = "extractive"
             result.warning = (
                 f"The {getattr(self.primary, 'name', 'primary')} provider failed, so the "

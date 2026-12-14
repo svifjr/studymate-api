@@ -214,7 +214,7 @@ def test_fallback_answerer_uses_the_local_reader_when_the_api_fails(monkeypatch)
     class Broken:
         name = "openai"
 
-        def answer(self, question, ranked):
+        def answer(self, question, ranked, language=None):
             raise AnswererError("HTTP 500")
 
     result = FallbackAnswerer(Broken(), ExtractiveAnswerer()).answer(
@@ -509,7 +509,7 @@ def test_marker_only_reply_falls_back_to_the_quoted_answer():
     class MarkerOnly:
         name = "ollama"
 
-        def answer(self, question, ranked):
+        def answer(self, question, ranked, language=None):
             raise AnswererError("the model returned no usable answer text")
 
     result = FallbackAnswerer(MarkerOnly(), ExtractiveAnswerer()).answer(
@@ -556,3 +556,30 @@ def test_markers_are_renumbered_in_the_order_they_first_appear(monkeypatch):
     assert result.citations[0].page == 3
     assert result.answer.startswith("The exam is worth 60 percent [1]")
     assert result.answer.endswith("Office hours are Tuesday [2].")
+
+
+def test_the_model_is_asked_to_answer_in_the_chosen_language(monkeypatch):
+    answerer = ChatCompletionsAnswerer(provider_name="ollama")
+    seen = {}
+
+    def fake_post(path, payload):
+        seen["payload"] = payload
+        return {"choices": [{"message": {"content": "Office hours are on Tuesday in room B204 [1]."}}]}
+
+    monkeypatch.setattr(answerer, "_post_json", fake_post)
+    answerer.answer("office hours", [scored(1, 3, "Office hours are Tuesday in room B204.")], language="ar")
+    system = seen["payload"]["messages"][0]["content"]
+    assert "Arabic" in system
+
+    answerer.answer("office hours", [scored(1, 3, "Office hours are Tuesday in room B204.")])
+    assert "Arabic" not in seen["payload"]["messages"][0]["content"]
+
+
+def test_the_quoted_answer_ignores_the_language_and_stays_in_the_document_language():
+    result = ExtractiveAnswerer().answer(
+        "Where are office hours?",
+        [scored(1, 2, "Office hours are in room B204.")],
+        language="fr",
+    )
+    assert "B204" in result.answer
+    assert result.provider == "extractive"

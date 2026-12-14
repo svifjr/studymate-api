@@ -67,13 +67,4 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     register_error_handlers(app)
     app.include_router(router)
 
-    @app.get("/", tags=["system"])
-    def index() -> dict[str, str]:
-        return {
-            "service": settings.app_name,
-            "version": settings.version,
-            "docs": "/docs",
-            "health": "/health",
-        }
-
     return app

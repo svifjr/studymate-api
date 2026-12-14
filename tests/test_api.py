@@ -18,7 +18,16 @@ def test_health_and_index(client):
 
     index = client.get("/")
     assert index.status_code == 200
-    assert index.json()["docs"] == "/docs"
+    assert index.headers["content-type"].startswith("text/html")
+    assert "StudyMate API" in index.text
+    assert "/ui/config" in index.text
+
+    config = client.get("/ui/config")
+    assert config.status_code == 200
+    body = config.json()
+    assert [item["code"] for item in body["languages"]] == ["en", "ar", "es", "fr"]
+    assert body["languages"][1]["dir"] == "rtl"
+    assert body["strings"]["ar"]["ask_button"] == "اسأل"
 
 
 def test_register_login_and_me(client):
@@ -265,3 +274,27 @@ def test_unknown_route_uses_the_error_shape(client):
     response = client.get("/nope")
     assert response.status_code == 404
     assert response.json()["error"]["code"] == "not_found"
+
+
+def test_ask_accepts_an_answer_language(client, auth, upload_pdf):
+    upload_pdf(auth)
+    ok = client.post(
+        "/ask", headers=auth, json={"question": "Where are office hours?", "answer_language": "ar"}
+    )
+    assert ok.status_code == 200
+    assert ok.json()["grounded"] is True
+
+    bad = client.post(
+        "/ask", headers=auth, json={"question": "Where are office hours?", "answer_language": "de"}
+    )
+    assert bad.status_code == 422
+
+
+def test_ui_strings_are_complete_in_every_language():
+    from app.i18n import SUPPORTED_LANGUAGES, TRANSLATIONS
+
+    base = set(TRANSLATIONS["en"])
+    assert set(TRANSLATIONS) == set(SUPPORTED_LANGUAGES)
+    for code, table in TRANSLATIONS.items():
+        assert set(table) == base, code
+        assert all(value.strip() for value in table.values()), code

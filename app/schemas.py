@@ -91,6 +91,13 @@ class AskRequest(BaseModel):
         max_length=100,
         description="Restrict retrieval to these documents. Defaults to every ready document.",
     )
+    answer_language: Literal["ar", "en", "es", "fr"] | None = Field(
+        default=None,
+        description=(
+            "Language for a generated answer. The quoted provider always answers in the "
+            "language of the document, so this only changes the wording when a model is used."
+        ),
+    )
 
     @field_validator("question")
     @classmethod

@@ -9,12 +9,14 @@ import time
 from pathlib import Path
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Request, Response, UploadFile
+from fastapi.responses import FileResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from .answering import not_found
 from .config import Settings
 from .db import Database, utcnow_iso
 from .errors import APIError
+from .i18n import ui_config
 from .ingest import new_storage_path, process_document, write_upload
 from .pdf import looks_like_pdf
 from .retrieval import Chunk, bm25_rank
@@ -96,6 +98,21 @@ def _fetch_document(conn: sqlite3.Connection, document_id: int, user_id: int) ->
     if row is None:
         raise APIError(404, "document_not_found", "No document with that id belongs to you.")
     return row
+
+
+WEB_DIR = Path(__file__).resolve().parent / "web"
+
+
+@router.get("/", include_in_schema=False)
+def index() -> FileResponse:
+    """The one-page interface, so the app is usable without Swagger."""
+    return FileResponse(WEB_DIR / "index.html", media_type="text/html")
+
+
+@router.get("/ui/config", tags=["system"])
+def ui_strings() -> dict:
+    """Languages and interface strings for the web UI."""
+    return ui_config()
 
 
 @router.get("/health", response_model=HealthOut, tags=["system"])
@@ -373,7 +390,7 @@ def ask(
         # was consulted. Report the provider the server is configured with.
         result = not_found(settings.answer_provider)
     else:
-        result = answerer.answer(payload.question, ranked)
+        result = answerer.answer(payload.question, ranked, language=payload.answer_language)
 
     latency_ms = int((time.perf_counter() - started) * 1000)
     conn = db.connect()
