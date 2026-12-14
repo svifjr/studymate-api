@@ -65,6 +65,71 @@ MIGRATIONS: list[tuple[str, str]] = [
         COMMIT;
         """,
     ),
+    (
+        "0002_study",
+        """
+        BEGIN;
+
+        -- A subject is a folder the student creates (رياضيات, فيزياء, ...).
+        -- Documents belong to a subject or to nothing, and the home screen
+        -- counts only what is actually stored here.
+        CREATE TABLE subjects (
+            id         INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            name       TEXT    NOT NULL,
+            created_at TEXT    NOT NULL
+        );
+
+        CREATE UNIQUE INDEX idx_subjects_user_name ON subjects(user_id, name);
+
+        ALTER TABLE documents ADD COLUMN subject_id INTEGER
+            REFERENCES subjects(id) ON DELETE SET NULL;
+
+        CREATE INDEX idx_documents_subject_id ON documents(subject_id);
+
+        -- A question is credited to the document its best citation came from,
+        -- so "questions asked today about this document" is a real count.
+        ALTER TABLE query_logs ADD COLUMN document_id INTEGER
+            REFERENCES documents(id) ON DELETE SET NULL;
+
+        -- Focus sessions are stored when they start and settled when they end,
+        -- so the timer keeps the right time across a reload or a closed tab.
+        CREATE TABLE focus_sessions (
+            id             INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id        INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            subject_id     INTEGER REFERENCES subjects(id) ON DELETE SET NULL,
+            label          TEXT,
+            planned_seconds INTEGER NOT NULL,
+            started_at     TEXT    NOT NULL,
+            paused_at      TEXT,
+            paused_seconds INTEGER NOT NULL DEFAULT 0,
+            ended_at       TEXT,
+            completed      INTEGER NOT NULL DEFAULT 0
+        );
+
+        CREATE INDEX idx_focus_sessions_user ON focus_sessions(user_id, started_at);
+
+        CREATE TABLE quiz_attempts (
+            id             INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id        INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            document_id    INTEGER REFERENCES documents(id) ON DELETE CASCADE,
+            question_count INTEGER NOT NULL,
+            correct_count  INTEGER NOT NULL,
+            seed           TEXT    NOT NULL,
+            created_at     TEXT    NOT NULL
+        );
+
+        CREATE INDEX idx_quiz_attempts_user ON quiz_attempts(user_id, created_at);
+
+        -- Provider choice made from the page, so it survives a restart.
+        CREATE TABLE app_settings (
+            key   TEXT PRIMARY KEY,
+            value TEXT NOT NULL
+        );
+
+        COMMIT;
+        """,
+    ),
 ]
 
 

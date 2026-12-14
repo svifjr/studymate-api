@@ -139,6 +139,9 @@ class AskResponse(BaseModel):
     citations: list[Citation]
     latency_ms: int
     warning: str | None = None
+    warning_code: str | None = None
+    answer_language: Literal["ar", "en", "es", "fr"] | None = None
+    translation: Literal["model", "unavailable", "not_requested"] = "not_requested"
 
 
 class HealthOut(BaseModel):
@@ -149,3 +152,164 @@ class HealthOut(BaseModel):
     answer_model: str | None = None
     documents: int
     chunks: int
+
+
+class SubjectCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(..., max_length=60, examples=["رياضيات"])
+
+    @field_validator("name")
+    @classmethod
+    def _clean_name(cls, value: str) -> str:
+        cleaned = " ".join(value.split())
+        if len(cleaned) < 2:
+            raise ValueError("must be at least 2 characters")
+        return cleaned
+
+
+class SubjectOut(BaseModel):
+    id: int
+    name: str
+    initial: str
+    color: Literal["indigo", "amber", "green"]
+    document_count: int
+    document_id: int | None = None
+    lesson: str | None = None
+    accuracy: int | None = None
+    quiz_questions: int = 0
+
+
+class PlanTaskOut(BaseModel):
+    id: str
+    kind: Literal["focus", "ask", "quiz", "upload", "waiting"]
+    subject_id: int | None = None
+    document_id: int | None = None
+    document_name: str | None = None
+    subject_name: str | None = None
+    target: int
+    progress: int
+    done: bool
+
+
+class PlanOut(BaseModel):
+    done: int
+    total: int
+    tasks: list[PlanTaskOut]
+
+
+class ResumeOut(BaseModel):
+    screen: Literal["home", "focus", "tutor", "quiz"]
+    document_id: int | None = None
+
+
+class HomeOut(BaseModel):
+    plan: PlanOut
+    subjects: list[SubjectOut]
+    resume: ResumeOut
+    documents_total: int
+    documents_ready: int
+
+
+class FocusStartRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    minutes: int = Field(default=25, ge=1, le=180)
+    subject_id: int | None = None
+    label: str | None = Field(default=None, max_length=120)
+
+
+class FocusSessionOut(BaseModel):
+    id: int
+    label: str | None = None
+    subject_id: int | None = None
+    planned_seconds: int
+    elapsed_seconds: int
+    remaining_seconds: int
+    paused: bool
+    started_at: str
+
+
+class FocusFinishedOut(BaseModel):
+    id: int
+    label: str | None = None
+    planned_seconds: int
+    started_at: str
+    ended_at: str
+    completed: bool
+
+
+class FocusStateOut(BaseModel):
+    target: int
+    completed_today: int
+    active: FocusSessionOut | None = None
+    sessions: list[FocusFinishedOut] = []
+
+
+class QuizRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    document_id: int
+    question_count: int = Field(default=5, ge=1, le=20)
+    language: Literal["ar", "en", "es", "fr"] | None = None
+
+
+class QuizQuestionOut(BaseModel):
+    id: str
+    question: str
+    options: list[str]
+    correct_index: int
+    explanation: str
+    document_id: int
+    document_name: str
+    page: int
+
+
+class QuizOut(BaseModel):
+    document_id: int
+    document_name: str
+    seed: str
+    questions: list[QuizQuestionOut]
+
+
+class QuizAnswerIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    question_id: str = Field(..., max_length=40)
+    chosen_index: int = Field(..., ge=0, le=3)
+
+
+class QuizAttemptRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    document_id: int
+    seed: str = Field(..., max_length=64)
+    question_count: int = Field(default=5, ge=1, le=20)
+    answers: list[QuizAnswerIn] = Field(default_factory=list, max_length=40)
+
+
+class QuizAttemptOut(BaseModel):
+    id: int
+    document_id: int
+    question_count: int
+    correct_count: int
+    created_at: str
+
+
+class ModelStatusOut(BaseModel):
+    mode: Literal["local_model", "built_in"]
+    provider: str
+    model: str | None = None
+    base_url: str
+    reachable: bool
+    model_installed: bool
+    reason: str
+    detail: str
+    models: list[str] = []
+
+
+class ModelEnableRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    model: str | None = Field(default=None, max_length=120)
+    base_url: str | None = Field(default=None, max_length=200)

@@ -336,6 +336,28 @@ class ChatCompletionsAnswerer:
                 f"model provider call failed: {exc}.{self._hint()}"
             ) from None
 
+    def complete(self, system_prompt: str, user_prompt: str) -> str:
+        """Send one prompt and return the reply text, for callers other than /ask.
+
+        The quiz generator uses this to ask for questions over the same chunks.
+        """
+        payload = {
+            "model": self.model,
+            "temperature": 0,
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+        }
+        response = self._post_json("/chat/completions", payload)
+        try:
+            text = response["choices"][0]["message"]["content"].strip()
+        except (KeyError, IndexError, TypeError, AttributeError):
+            raise AnswererError("model provider returned an unexpected response body") from None
+        if not text:
+            raise AnswererError("model provider returned an empty reply")
+        return text
+
     def answer(
         self, question: str, ranked: list[ScoredChunk], language: str | None = None
     ) -> AnswerResult:
@@ -411,6 +433,15 @@ class FallbackAnswerer:
                 f"local reader answered instead: {exc}"
             )
             return result
+
+    def complete(self, system_prompt: str, user_prompt: str) -> str:
+        """Pass a prompt to the primary provider when it can take one."""
+        complete = getattr(self.primary, "complete", None)
+        if complete is None:
+            raise AnswererError(
+                f"The {getattr(self.primary, 'name', 'primary')} provider cannot take a prompt"
+            )
+        return complete(system_prompt, user_prompt)
 
 
 def build_answerer(settings) -> object:

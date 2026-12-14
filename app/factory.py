@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 
 from fastapi import FastAPI
+from fastapi.staticfiles import StaticFiles
 
 from .answering import build_answerer
-from .api import router
+from .api import WEB_DIR, router
 from .config import BASE_DIR, Settings
 from .db import Database
 from .errors import register_error_handlers
+from .localmodel import load_overrides
 
 logging.basicConfig(
     level=logging.INFO,
@@ -42,6 +45,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     db = Database(settings.database_path)
     applied = db.migrate()
 
+    # A provider chosen from the page wins over the environment, so the switch
+    # survives a restart instead of quietly reverting to the built-in reader.
+    conn = db.connect()
+    try:
+        overrides = load_overrides(conn)
+    finally:
+        conn.close()
+    if overrides:
+        settings = dataclasses.replace(settings, **overrides)
+
     app = FastAPI(
         title=settings.app_name,
         version=settings.version,
@@ -66,5 +79,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     register_error_handlers(app)
     app.include_router(router)
+    # The page's own assets: the self-hosted Cairo font, so it renders the same
+    # with no internet.
+    app.mount("/static", StaticFiles(directory=WEB_DIR), name="static")
 
     return app

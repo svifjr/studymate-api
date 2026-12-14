@@ -118,12 +118,20 @@ def register() -> object:
 def upload_pdf(client: TestClient):
     """Upload a PDF as ``headers`` and wait until ingestion finishes."""
 
-    def _upload(headers: dict[str, str], pages=None, name: str = "lecture.pdf", data: bytes | None = None):
+    def _upload(
+        headers: dict[str, str],
+        pages=None,
+        name: str = "lecture.pdf",
+        data: bytes | None = None,
+        subject_id: int | None = None,
+    ):
         payload = data if data is not None else build_pdf(pages or LECTURE_PAGES)
+        form = {"subject_id": str(subject_id)} if subject_id is not None else None
         response = client.post(
             "/documents",
             headers=headers,
             files={"file": (name, payload, "application/pdf")},
+            data=form,
         )
         assert response.status_code == 201, response.text
         document = response.json()
