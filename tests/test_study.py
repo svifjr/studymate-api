@@ -311,3 +311,68 @@ def test_a_pdf_without_long_sentences_cannot_be_quizzed(client, auth, upload_pdf
     response = client.post("/quiz", json={"document_id": document["id"]}, headers=auth)
     assert response.status_code == 400
     assert response.json()["error"]["code"] == "quiz_not_possible"
+
+
+def test_a_batch_upload_keeps_the_good_files_and_reports_the_bad_one(client, auth, register):
+    subject = client.post("/subjects", json={"name": "Biology"}, headers=auth).json()
+    good = build_pdf([["Mitosis has four phases and each phase has a name."]])
+    response = client.post(
+        "/documents/batch",
+        headers=auth,
+        data={"subject_id": str(subject["id"])},
+        files=[
+            ("files", ("lecture-a.pdf", good, "application/pdf")),
+            ("files", ("notes.txt", b"not a pdf at all", "text/plain")),
+            ("files", ("lecture-b.pdf", good, "application/pdf")),
+        ],
+    )
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert [entry["filename"] for entry in body["accepted"]] == ["lecture-a.pdf", "lecture-b.pdf"]
+    assert len(body["rejected"]) == 1
+    assert body["rejected"][0]["filename"] == "notes.txt"
+    assert body["rejected"][0]["code"] == "not_a_pdf"
+
+    for entry in body["accepted"]:
+        document = entry["document"]
+        for _ in range(100):
+            current = client.get(f"/documents/{document['id']}", headers=auth).json()
+            if current["status"] in {"ready", "failed"}:
+                break
+        assert current["status"] == "ready"
+
+    home = _home(client, auth)
+    assert home["subjects"][0]["document_count"] == 2
+
+
+def test_a_file_that_only_looks_like_a_pdf_fails_on_its_own(client, auth):
+    """The header passes the check, the reader then fails: one row says so, the batch survives."""
+    response = client.post(
+        "/documents/batch",
+        headers=auth,
+        files=[
+            ("files", ("fake.pdf", b"%PDF-1.4 but truncated", "application/pdf")),
+            ("files", ("real.pdf", build_pdf([["Photosynthesis happens in the chloroplast."]]), "application/pdf")),
+        ],
+    )
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert [entry["filename"] for entry in body["accepted"]] == ["fake.pdf", "real.pdf"]
+    assert body["rejected"] == []
+
+    statuses = {}
+    for entry in body["accepted"]:
+        for _ in range(100):
+            current = client.get(f"/documents/{entry['document']['id']}", headers=auth).json()
+            if current["status"] in {"ready", "failed"}:
+                break
+        statuses[entry["filename"]] = current["status"]
+    assert statuses["fake.pdf"] == "failed"
+    assert statuses["real.pdf"] == "ready"
+
+
+def test_a_batch_is_capped(client, auth):
+    many = [("files", (f"f{index}.pdf", build_pdf([["A sentence about cells."]]), "application/pdf")) for index in range(21)]
+    response = client.post("/documents/batch", headers=auth, files=many)
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "too_many_files"

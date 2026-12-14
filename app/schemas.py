@@ -313,3 +313,19 @@ class ModelEnableRequest(BaseModel):
 
     model: str | None = Field(default=None, max_length=120)
     base_url: str | None = Field(default=None, max_length=200)
+
+
+class BatchAccepted(BaseModel):
+    filename: str
+    document: DocumentOut
+
+
+class BatchRejected(BaseModel):
+    filename: str
+    code: str
+    message: str
+
+
+class BatchUploadOut(BaseModel):
+    accepted: list[BatchAccepted] = []
+    rejected: list[BatchRejected] = []

@@ -16,6 +16,7 @@ const state = {
   tutor: { messages: [], scope: '', answerLang: '', busy: false },
   quiz: { docId: null, data: null, index: 0, answers: [], chosen: null, done: false, busy: false, attempt: null },
   sheets: [],
+  upload: null,
   langMenu: false,
   duration: 25,
   planExpanded: false,
@@ -38,6 +39,7 @@ const ERROR_KEYS = {
   document_not_ready: 'error_document_not_ready',
   document_has_no_text: 'error_quiz_not_possible',
   quiz_not_possible: 'error_quiz_not_possible',
+  too_many_files: 'error_too_many_files',
   ollama_not_running: 'error_model_off',
   model_not_pulled: 'error_model_off',
   network: 'error_network',
@@ -890,13 +892,13 @@ function viewSheet(sheet) {
     body =
       '<form id="upload-form" class="field">' +
       '<div class="field"><label for="upload-file">' + esc(t('library_upload_title')) + '</label>' +
-      '<input class="file-input" id="upload-file" type="file" accept="application/pdf,.pdf" required></div>' +
-      '<div class="form-hint">' + esc(t('library_upload_hint')) + '</div>' +
+      '<input class="file-input" id="upload-file" type="file" accept="application/pdf,.pdf" multiple required></div>' +
+      '<div class="form-hint">' + esc(t('upload_batch_hint')) + '</div>' +
       '<div class="field"><label for="upload-subject">' + esc(t('subject_pick')) + '</label>' +
       '<select class="select" id="upload-subject" style="max-width:none">' + subjectOptions + '</select></div>' +
       '<div class="form-error hidden" id="upload-error"></div>' +
       '<button class="btn btn-primary btn-block" type="submit" id="upload-btn">' + esc(t('upload_button')) + '</button>' +
-      '</form>' +
+      '</form>' + viewUploadResults() +
       '<div class="section-head"><h2>' + esc(t('docs_title')) + '</h2></div>' + rows;
   } else if (sheet.kind === 'subject') {
     title = t('new_subject_title');
@@ -937,6 +939,34 @@ function viewSheet(sheet) {
     '<button class="sheet-close" data-act="sheet-close" aria-label="' + esc(t('close')) + '">×</button></div>' +
     body + '</div></div>'
   );
+}
+
+function viewUploadResults() {
+  const upload = state.upload;
+  if (!upload || !upload.items.length) return '';
+  const ok = upload.items.filter((item) => item.state === 'ready').length;
+  const bad = upload.items.filter((item) => item.state === 'failed' || item.state === 'rejected').length;
+  const done = upload.items.every((item) => item.state === 'ready' || item.state === 'failed' || item.state === 'rejected');
+  const rows = upload.items
+    .map((item) => {
+      const label =
+        item.state === 'rejected'
+          ? t('upload_rejected')
+          : item.state === 'failed'
+            ? t('status_failed')
+            : t('status_' + item.state);
+      const tone = item.state === 'rejected' || item.state === 'failed' ? 'failed' : item.state;
+      return (
+        '<div class="doc-row"><div class="doc-name"><b dir="auto">' + esc(item.name) + '</b>' +
+        (item.message ? '<span class="doc-meta">' + esc(item.message) + '</span>' : '') +
+        '</div><span class="status ' + tone + '">' + esc(label) + '</span></div>'
+      );
+    })
+    .join('');
+  const summary = done
+    ? (bad ? t('upload_summary', { ok: n(ok), failed: n(bad) }) : t('upload_done_all', { n: n(ok) }))
+    : t('uploading');
+  return '<div class="section-head"><h2>' + esc(summary) + '</h2></div>' + rows;
 }
 
 async function refreshModel() {
@@ -1065,35 +1095,74 @@ function afterRender() {
       const button = document.getElementById('upload-btn');
       box.classList.add('hidden');
       if (!fileInput.files || !fileInput.files.length) return;
+      const picked = Array.from(fileInput.files || []);
+      if (!picked.length) return;
       const form = new FormData();
-      form.append('file', fileInput.files[0]);
+      picked.forEach((file) => form.append('files', file));
       if (subjectSelect.value) form.append('subject_id', subjectSelect.value);
+      state.upload = { items: picked.map((file) => ({ name: file.name, state: 'pending', message: '', id: null })) };
       button.disabled = true;
-      button.textContent = t('uploading');
+      button.textContent = t('upload_many', { n: n(picked.length) });
+      renderLayer();
+      afterRender();
       try {
-        const created = await api('/documents', { method: 'POST', form });
-        await waitForDocument(created.id);
-        await loadHome();
+        const result = await api('/documents/batch', { method: 'POST', form });
+        const byName = {};
+        result.accepted.forEach((entry) => {
+          byName[entry.filename] = { id: entry.document.id, state: entry.document.status };
+        });
+        result.rejected.forEach((entry) => {
+          byName[entry.filename] = { id: null, state: 'rejected', code: entry.code };
+        });
+        state.upload.items = picked.map((file) => {
+          const found = byName[file.name] || { state: 'failed', code: 'generic' };
+          return {
+            name: file.name,
+            state: found.state === 'rejected' ? 'rejected' : found.state,
+            message: found.code ? t(ERROR_KEYS[found.code] || 'error_generic') : '',
+            id: found.id,
+          };
+        });
         renderLayer();
         afterRender();
-        const sheet = state.sheets[0];
-        if (sheet && sheet.kind === 'library') {
-          state.sheets = [{ kind: 'library', subjectId: subjectSelect.value }];
-          renderLayer();
-          afterRender();
-        }
+        await watchUploads();
+        await loadHome();
       } catch (error) {
         box.textContent = errText(error);
         box.classList.remove('hidden');
         button.disabled = false;
         button.textContent = t('upload_button');
       }
+      renderLayer();
+      afterRender();
     });
   }
 
   const active = state.focus && state.focus.active;
   if (state.route === 'focus' && active && !active.paused) startTick();
   else stopTick();
+}
+
+async function watchUploads() {
+  // Each accepted file reports its own progress; a failed one does not stop the rest.
+  for (let round = 0; round < 60; round += 1) {
+    const pending = state.upload.items.filter((item) => item.id && (item.state === 'pending' || item.state === 'processing'));
+    if (!pending.length) break;
+    for (const item of pending) {
+      try {
+        const doc = await api('/documents/' + item.id);
+        item.state = doc.status;
+        if (doc.status === 'failed') item.message = doc.error || '';
+      } catch (error) {
+        item.state = 'failed';
+      }
+    }
+    renderLayer();
+    afterRender();
+    if (state.upload.items.some((item) => item.id && (item.state === 'pending' || item.state === 'processing'))) {
+      await new Promise((resolve) => setTimeout(resolve, 1200));
+    }
+  }
 }
 
 async function waitForDocument(id) {

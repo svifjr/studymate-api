@@ -41,6 +41,9 @@ from .quiz import QuizSource, make_quiz, score
 from .retrieval import Chunk, bm25_rank
 from .schemas import (
     AskRequest,
+    BatchAccepted,
+    BatchRejected,
+    BatchUploadOut,
     AskResponse,
     ChunkOut,
     DocumentOut,
@@ -289,6 +292,82 @@ async def upload_document(
 
     background.add_task(process_document, db, settings, document_id)
     return DocumentOut(**dict(row))
+
+
+MAX_BATCH_FILES = 20
+
+
+def _store_document(
+    conn: sqlite3.Connection,
+    settings: Settings,
+    user_id: int,
+    filename: str,
+    data: bytes,
+    subject_id: int | None,
+) -> int:
+    """Write the bytes and the row for one upload. Shared by single and batch."""
+    storage_path = new_storage_path(settings)
+    write_upload(settings, storage_path, data)
+    cursor = conn.execute(
+        "INSERT INTO documents"
+        " (user_id, filename, byte_size, storage_path, status, created_at, subject_id)"
+        " VALUES (?, ?, ?, ?, 'pending', ?, ?)",
+        (user_id, filename, len(data), str(storage_path), utcnow_iso(), subject_id),
+    )
+    conn.commit()
+    return int(cursor.lastrowid)
+
+
+@router.post("/documents/batch", response_model=BatchUploadOut, status_code=201, tags=["documents"])
+async def upload_documents_batch(
+    background: BackgroundTasks,
+    files: list[UploadFile] = File(..., description="Several PDFs at once"),
+    subject_id: int | None = Form(default=None, description="File every accepted PDF into this subject."),
+    user: sqlite3.Row = Depends(current_user),
+    settings: Settings = Depends(get_settings),
+    db: Database = Depends(get_db),
+) -> BatchUploadOut:
+    """Upload several PDFs. One bad file is reported and the rest still go through."""
+    if not files:
+        raise APIError(400, "empty_upload", "Pick at least one PDF.")
+    if len(files) > MAX_BATCH_FILES:
+        raise APIError(
+            400,
+            "too_many_files",
+            f"Upload at most {MAX_BATCH_FILES} PDFs at a time.",
+            details={"max_files": MAX_BATCH_FILES},
+        )
+
+    conn = db.connect()
+    accepted: list[BatchAccepted] = []
+    rejected: list[BatchRejected] = []
+    document_ids: list[int] = []
+    try:
+        if subject_id is not None:
+            _owned_subject(conn, subject_id, user["id"])
+        for upload in files:
+            filename = Path(upload.filename or "upload.pdf").name
+            try:
+                if not filename.lower().endswith(".pdf"):
+                    raise APIError(400, "not_a_pdf", "Upload a PDF file (the filename must end in .pdf).")
+                data = await _read_limited(upload, settings.max_upload_bytes)
+                if not looks_like_pdf(data):
+                    raise APIError(400, "not_a_pdf", "The uploaded file is not a PDF.")
+            except APIError as exc:
+                rejected.append(BatchRejected(filename=filename, code=exc.code, message=exc.message))
+                continue
+            document_id = _store_document(conn, settings, user["id"], filename, data, subject_id)
+            document_ids.append(document_id)
+            row = conn.execute(
+                f"SELECT {DOCUMENT_COLUMNS} FROM documents WHERE id = ?", (document_id,)
+            ).fetchone()
+            accepted.append(BatchAccepted(filename=filename, document=DocumentOut(**dict(row))))
+    finally:
+        conn.close()
+
+    for document_id in document_ids:
+        background.add_task(process_document, db, settings, document_id)
+    return BatchUploadOut(accepted=accepted, rejected=rejected)
 
 
 @router.get("/documents", response_model=list[DocumentOut], tags=["documents"])
