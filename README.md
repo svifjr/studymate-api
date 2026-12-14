@@ -1,8 +1,10 @@
-# StudyMate API
+# StudyMate
 
-A small backend that turns your own lecture PDFs into something you can ask questions. You upload notes, ask a question in plain language, and get an answer built from your own pages, with the document name and page number attached to every sentence it uses.
+StudyMate turns your own lecture PDFs into a study app. Upload your notes, ask about them in plain language, and every answer is a sentence from your own pages with the document and page number attached. Around that: a daily plan built from what you actually did, focus sessions, and a quiz generated from the PDF itself.
 
-Built with FastAPI, SQLite and the Python standard library. It runs with no account and no API key: the default reader quotes your notes, and a free model running on your own laptop through Ollama can write the answer instead. Any OpenAI-compatible endpoint also works.
+It runs on your own machine with no account and no API key. The built-in reader quotes your notes; a free local model through Ollama can write the answer instead, translate it into the language you picked, and write quiz questions. The interface is in English, Arabic, Spanish and French, and Arabic notes are searched and cited the same way English ones are.
+
+FastAPI, SQLite and one HTML page with no build step.
 
 ```
 PDF upload -> per-page text extraction -> overlapping chunks -> BM25 index
@@ -10,40 +12,41 @@ PDF upload -> per-page text extraction -> overlapping chunks -> BM25 index
 question -> tokenize -> rank chunks -> pick answer sentences -> cited answer
 ```
 
-## Demo
+## The five screens
 
-A 43 second recording of the real flow against the running app, using the sample PDF in `examples/`. No mockups: every response in it came from the server.
+Each screen, on a phone (390x844) and on a laptop (1280x800). These are screenshots of the running app, in Arabic, with a demo account.
 
-![StudyMate API demo: register, log in, upload a lecture PDF, ask a question, read the cited answer](docs/demo.gif)
+| | Phone | Laptop |
+| --- | --- | --- |
+| **Welcome** | <img src="docs/screenshots/welcome-phone.png" width="240" alt="Welcome screen on a phone"> | <img src="docs/screenshots/welcome-laptop.png" width="520" alt="Welcome screen on a laptop"> |
+| **Home**: today's plan, subjects | <img src="docs/screenshots/home-phone.png" width="240" alt="Home screen on a phone"> | <img src="docs/screenshots/home-laptop.png" width="520" alt="Home screen on a laptop"> |
+| **Focus**: a session running | <img src="docs/screenshots/focus-phone.png" width="240" alt="Focus mode on a phone"> | <img src="docs/screenshots/focus-laptop.png" width="520" alt="Focus mode on a laptop"> |
+| **Tutor**: an answer with its source | <img src="docs/screenshots/tutor-phone.png" width="240" alt="Tutor screen on a phone"> | <img src="docs/screenshots/tutor-laptop.png" width="520" alt="Tutor screen on a laptop"> |
+| **Quiz**: a question, answered | <img src="docs/screenshots/quiz-phone.png" width="240" alt="Quiz screen on a phone"> | <img src="docs/screenshots/quiz-laptop.png" width="520" alt="Quiz screen on a laptop"> |
 
-The full video is [docs/demo.mp4](docs/demo.mp4). The screenshots below are frames from the same run.
+A few more, for the parts that are easy to get wrong:
 
-**The API surface**, with the bearer scheme described:
-
-![Swagger UI showing the StudyMate API endpoints](docs/screenshots/01-swagger-docs.png)
-
-**Uploading a lecture PDF**, and the ingestion response that follows:
-
-![Upload response](docs/screenshots/04-upload.png)
-
-**A question the notes answer**, with a citation naming the page and the source sentence:
-
-![Cited answer](docs/screenshots/06-answer-cited.png)
-
-**A question the notes do not answer**, which returns `grounded: false` with no citations:
-
-![No answer](docs/screenshots/07-no-answer.png)
-
-The rest of the run is in [docs/screenshots](docs/screenshots): register, log in, and the document reaching `ready`.
+- **Arabic notes, Arabic answer**, with the page it came from: [tutor-arabic-answer.png](docs/screenshots/tutor-arabic-answer.png)
+- **Arabic answer inside the English interface**, so the direction follows the text and not the page: [home-english-laptop.png](docs/screenshots/home-english-laptop.png)
+- **Several PDFs at once**, with one line per file and the bad one reported on its own: [upload-batch-phone.png](docs/screenshots/upload-batch-phone.png)
+- **The local model switch**, which says what is missing before it turns anything on: [model-switch-laptop.png](docs/screenshots/model-switch-laptop.png)
+- **Translation without a model**: the answer stays the PDF's own sentence and the card says so: [translation-needs-model-laptop.png](docs/screenshots/translation-needs-model-laptop.png)
+- **A brand new account**, which is what a first run actually looks like: [empty-home-arabic-phone.png](docs/screenshots/empty-home-arabic-phone.png)
 
 ## What it does
 
-- **Accounts.** Register with an email and password, log in, get a JWT. Every document and every question belongs to exactly one account, and one account can never read another's documents.
-- **PDF ingestion.** Upload a PDF, get a document back immediately with status `pending`. A background task extracts the text page by page, splits it into overlapping chunks that remember their page, and marks the document `ready`. If the PDF is a scan with no text layer, the document ends up `failed` with a message that says so.
-- **Retrieval.** BM25 over your chunks, with stopword removal and a small plural stemmer, so "hours" matches "hour".
-- **Answers with citations.** The answer is made of sentences taken word for word from your notes. Each one carries a marker like `[1]` that maps to a citation with the document, page, chunk id and the sentence itself.
-- **Free local answers.** Set the provider to `ollama` and the answer is written by a model on your own machine: no account, no key, no bill. If Ollama is stopped or the model was never pulled, the service falls back to quoting your notes and says why in `warning`.
-- **Honest "I don't know".** If no sentence covers the question, the response comes back with `grounded: false`, no citations, and a short message. A question that only shares one word with your notes is not answered.
+- **Accounts.** Register with an email and password, log in, get a JWT. Every document, question, quiz and focus session belongs to exactly one account, and one account can never read another's.
+- **PDF ingestion, one file or twenty.** Upload a single PDF or a batch of up to 20. Each file is checked on its own, so a bad one is reported on its own line while the rest go through: text extracted page by page, split into overlapping chunks that remember their page, then marked `ready`. A scan with no text layer ends up `failed` with a message that says why.
+- **Arabic and English notes.** The tokeniser covers both scripts, with Arabic normalisation (diacritics, tatweel, alef/ya/ta-marbuta folding), light stemming and Arabic stopwords, so an Arabic question finds the Arabic sentence that answers it.
+- **Retrieval.** BM25 over your chunks, with stopword removal and a small stemmer, so "hours" matches "hour".
+- **Answers with citations.** The answer is made of sentences taken word for word from your notes, each with a marker like `[1]` that maps to a citation carrying the document, page, chunk id and the sentence itself.
+- **A quiz from your own PDF.** The built-in generator takes a real sentence, blanks one key term, and offers it against three other words from the same document, with the untouched sentence and its page as the explanation. The score is computed on the server by rebuilding the quiz from its seed, not taken from the browser. With a model configured, it asks the model for multiple-choice questions instead and falls back to the blanks.
+- **A daily plan and subjects.** A subject is a folder you create; documents are filed into it. Today's plan is counted from today's rows: completed focus sessions, questions asked about each document, quizzes taken on each. The percentage on a subject is your quiz accuracy in it, or a dash when you have not been quizzed yet.
+- **Focus sessions that survive a reload.** The session lives on the server, so the remaining time is computed from the start time minus pauses. Reload the page or close the tab and the timer is still right. A session counts as completed only if it actually ran the planned time.
+- **Four languages, right to left when it should be.** English, Arabic, Spanish and French for every string in the interface, with the choice remembered and the layout flipped for Arabic. The answer keeps the direction of its own text, so an Arabic sentence inside the English interface still reads right to left.
+- **Translation when a model is running, honesty when it is not.** With a local model, the answer is written in the language you pick and the original sentence with its page sits underneath it. Without one, the answer stays the document's own sentence and an amber card says translation needs the model, with the button that turns it on.
+- **Free local answers.** The model switch in the page probes Ollama, tells you which of the two things is missing (nothing listening, or the model not pulled, with the exact command), and remembers the choice.
+- **Honest "I don't know".** If no sentence covers the question, the response comes back with `grounded: false`, no citations and a short message. A question that only shares one word with your notes is not answered.
 - **Input validation and one error shape.** Bad requests return `422`, wrong passwords `401`, other people's documents `404`, oversized uploads `413`, and every error looks like `{"error": {"code": ..., "message": ...}}`.
 
 ## Quickstart
@@ -88,7 +91,7 @@ export STUDYMATE_JWT_SECRET="$(python3 -c 'import secrets; print(secrets.token_u
 uvicorn app.main:app --reload
 ```
 
-Then open http://127.0.0.1:8000/docs for the interactive API docs. The database and uploaded PDFs are created on first run in `studymate.db` and `data/uploads/`. Settings live in environment variables; copy `.env.example` to `.env` if you prefer a file, which is read at startup.
+Then open http://127.0.0.1:8000/ for the app itself. Register, add a subject, upload a PDF, and ask it something. http://127.0.0.1:8000/docs is the interactive API documentation. The database and uploaded PDFs are created on first run in `studymate.db` and `data/uploads/`. Settings live in environment variables; copy `.env.example` to `.env` if you prefer a file, which is read at startup.
 
 ## Free generated answers with Ollama (no account, no key)
 
@@ -170,10 +173,10 @@ python3 -m pytest -q
 ```
 
 ```
-59 passed, 3 warnings in 3.85s
+83 passed, 3 warnings in 8.15s
 ```
 
-The suite builds real PDFs with reportlab and drives the real HTTP surface with `TestClient`, so it covers upload, ingestion, retrieval and citations end to end, not just units. The three warnings come from FastAPI's own dependencies, not from this code.
+The suite builds real PDFs with reportlab, including a real Arabic lecture PDF in `examples/sample-lecture-ar.pdf`, and drives the real HTTP surface with `TestClient`, so it covers upload, ingestion, retrieval, citations, quizzes and focus sessions end to end, not just units. The three warnings come from FastAPI's own dependencies, not from this code.
 
 What it checks:
 
@@ -188,25 +191,46 @@ What it checks:
 - the Ollama path against a stub server that answers on a real socket: the request body, the model name, the absent `Authorization` header, and marker mapping
 - the two mistakes everyone makes with Ollama: a model that was never pulled, and a server that is not running. Each error message names the fix
 - a model reply that is only a citation marker, an invented marker that points at no passage, and markers cited out of order. All three produce a consistent answer and citation list, or a fallback with a warning
+- Arabic: tokenising, the folding of alef/ya/ta-marbuta, the Arabic question mark as a sentence end, and stopwords
+- an Arabic PDF end to end: an Arabic question gets the Arabic sentence and its page, an off-topic Arabic question is refused, and a quiz blank lands inside an Arabic sentence
+- a quiz question never has two blanks, never starts with one, never contains its own answer, and never offers two options that are the same word with and without a conjunction
+- the quiz score is computed on the server: a wrong answer set scores zero, an invented question id scores zero, and the same seed rebuilds the same quiz
+- the daily plan and the subject percentages follow real rows: questions asked today, quizzes taken today, completed focus sessions
+- a focus session can be paused, resumed, ended early (not completed) and completed when the time really passed
+- batch upload: a mixed batch keeps the good files, a file that only looks like a PDF fails on its own line, the cap is 20 and the boundary is tested
+- the model switch: built-in by default, an unreachable address reports itself, enabling stores the choice, disabling restores the reader
 - unit tests for chunk overlap, BM25 ordering, the plural stemmer, the coverage gate, the chat completions request body, the fallback path, password hashing and JWT verification
 
 ## Endpoints
 
 | Method | Path | What it does |
 | --- | --- | --- |
-| `GET` | `/` | Service name and links |
+| `GET` | `/` | The app itself, one HTML page |
+| `GET` | `/ui/config` | The four languages and every interface string |
+| `GET` | `/model/status` | Whether a local model is running, and what is missing if not |
+| `POST` | `/model/enable` | Check for Ollama and switch to it; `POST /model/disable` goes back |
 | `GET` | `/health` | Status, version, answer provider, document and chunk counts |
 | `POST` | `/auth/register` | Create an account |
 | `POST` | `/auth/login` | Get a JWT (`expires_in` seconds) |
 | `GET` | `/auth/me` | The account behind the token |
-| `POST` | `/documents` | Upload a PDF (multipart field `file`) |
+| `POST` | `/documents` | Upload one PDF (multipart field `file`, optional `subject_id`) |
+| `POST` | `/documents/batch` | Upload up to 20 PDFs at once (repeated field `files`), with a result per file |
 | `GET` | `/documents` | List your documents |
 | `GET` | `/documents/{id}` | One document, including ingestion status and error |
 | `GET` | `/documents/{id}/chunks` | The stored chunks with their pages |
 | `DELETE` | `/documents/{id}` | Delete a document, its chunks and the stored file |
-| `POST` | `/ask` | Ask a question, optionally limited to `document_ids` |
+| `POST` | `/ask` | Ask a question, optionally limited to `document_ids` and an `answer_language` |
+| `GET` | `/subjects` | Your subjects, with their lecture counts and quiz accuracy |
+| `POST` | `/subjects` | Create a subject |
+| `DELETE` | `/subjects/{id}` | Delete a subject, keeping its lectures |
+| `GET` | `/study/home` | Today's plan, the subject cards and where to carry on |
+| `GET` | `/focus/today` | Today's focus sessions and the running one, if any |
+| `POST` | `/focus/sessions` | Start a session |
+| `POST` | `/focus/sessions/{id}/pause` | Pause it (`/resume` continues, `/complete` settles it) |
+| `POST` | `/quiz` | Build a quiz from one document |
+| `POST` | `/quiz/attempts` | Submit answers; the server rebuilds the quiz from its seed and scores it |
 
-Everything except `/`, `/health`, `/auth/register` and `/auth/login` needs `Authorization: Bearer <token>`.
+Everything except `/`, `/ui/config`, `/static/*`, `/health`, `/auth/register` and `/auth/login` needs `Authorization: Bearer <token>`.
 
 ## A real session
 
@@ -287,7 +311,10 @@ curl -s -X POST http://127.0.0.1:8000/ask \
     }
   ],
   "latency_ms": 0,
-  "warning": null
+  "warning": null,
+  "warning_code": null,
+  "answer_language": null,
+  "translation": "not_requested"
 }
 ```
 
@@ -315,7 +342,10 @@ curl -s -X POST http://127.0.0.1:8000/ask \
     }
   ],
   "latency_ms": 0,
-  "warning": null
+  "warning": null,
+  "warning_code": null,
+  "answer_language": null,
+  "translation": "not_requested"
 }
 ```
 
@@ -335,7 +365,10 @@ curl -s -X POST http://127.0.0.1:8000/ask \
   "provider": "extractive",
   "citations": [],
   "latency_ms": 0,
-  "warning": null
+  "warning": null,
+  "warning_code": null,
+  "answer_language": null,
+  "translation": "not_requested"
 }
 ```
 
@@ -404,16 +437,22 @@ app/
   retrieval.py   tokenizer, stemmer and BM25
   answering.py   extractive reader, Ollama/OpenAI client, fallback
   ingest.py      the background pipeline
+  quiz.py        quiz generation from a document, and server-side scoring
+  study.py       subjects, the daily plan, focus sessions
+  localmodel.py  probing and switching the local model
+  i18n.py        the four languages, with strings_*.py holding the strings
+  web/           index.html, app.css, app.js, the Cairo font
   errors.py      APIError and the error handlers
 tests/
   conftest.py    temporary app, real PDFs, logged-in client
   test_api.py    the HTTP surface end to end
   test_units.py  the pieces under it
+  test_study.py  subjects, plan, focus, quizzes, the model switch
+  test_arabic.py the Arabic path end to end
 examples/
   sample-lecture.pdf
+  sample-lecture-ar.pdf
 docs/
-  demo.mp4       screen recording of the flow, 43 seconds
-  demo.gif       the same recording, for the README
   screenshots/   the stills used above
 ```
 
@@ -421,7 +460,10 @@ docs/
 
 - **SQLite, no ORM.** One file, no server to install, and plain SQL you can read. Migrations are versioned scripts recorded in `schema_migrations`, so an existing database is upgraded rather than recreated. For a real deployment, the same schema moves to Postgres with `psycopg`.
 - **Retrieval is lexical, not vector.** BM25 needs no model download, no key and no GPU, and it is easy to explain in a viva. Its weakness is vocabulary: a question that uses a different word for the same idea will miss. Swapping in embeddings means replacing `bm25_rank` with a vector index; the rest of the pipeline does not change.
-- **Answers are quoted, not written.** The extractive provider cannot paraphrase, so an answer can read like your slides. That is the trade for being able to check every sentence against a page.
+- **Answers are quoted, not written.** The extractive provider cannot paraphrase, so an answer can read like your slides. That is the trade for being able to check every sentence against a page. Translation needs a model for the same reason: a quote cannot be translated without writing something new, so the app says so instead of pretending.
+- **Quiz questions are made from the document, not from a model.** A blanked key term with three distractors from the same document is checkable, works offline, and cannot invent a fact. It is not a substitute for a model-written question that asks why something is true, which is why a configured model gets asked first.
+- **The plan is computed, not stored.** Today's tasks are worked out from today's rows on every request, so the plan cannot drift from what actually happened. The cost is that the task types are fixed: a focus session, two questions per document, one quiz per document, six at most.
+- **Duplicate uploads are allowed.** The same PDF can belong to two subjects, so the same file uploaded twice is two documents. Nothing is silently merged.
 - **Ingestion runs in the process.** `BackgroundTasks` is enough for one student's notes. A queue (Celery, RQ) is the next step if uploads get big.
 - **No OCR.** Scanned PDFs are rejected with a clear message rather than silently producing an empty index.
 - **Uploaded files are kept** in `STUDYMATE_UPLOAD_DIR` so a document can be reprocessed; deleting the document deletes the file.
@@ -438,5 +480,6 @@ docs/
 ## Next steps
 
 - Vector search next to BM25, with a reranker on top
-- Per-document question history from `query_logs`, which the schema already writes
-- A small web page on top of `/ask`, so a phone can use it without curl
+- Custom plan tasks, instead of the fixed set the plan computes today
+- A sound or a notification when a focus session ends
+- An Arabic-aware PDF extractor: `pypdf` reads RTL runs in the order the PDF stores them, so a wrapped Arabic line can come out with a phrase at the wrong end. `pdftotext` reads the same file correctly, but it is an external binary; the fix is a dependency decision rather than a code one.
