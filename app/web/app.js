@@ -18,6 +18,7 @@ const state = {
   sheets: [],
   langMenu: false,
   duration: 25,
+  planExpanded: false,
   timerId: null,
   toast: '',
   toastTimer: null,
@@ -260,7 +261,12 @@ function renderLayer() {
   if (state.langMenu) html += viewLangMenu();
   html += '<button class="lang-pill' + (state.user ? ' in-app' : '') + (document.body.dataset.screen === 'focus' || !state.user ? ' on-dark' : '') +
     '" data-act="lang-toggle" aria-label="' + esc(t('language')) + '">' +
-    esc((state.config.languages.find((item) => item.code === state.lang) || {}).short || 'EN') + '</button>';
+    '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8">' +
+    '<circle cx="12" cy="12" r="9"></circle>' +
+    '<ellipse cx="12" cy="12" rx="4" ry="9"></ellipse>' +
+    '<path d="M3.4 9h17.2M3.4 15h17.2"></path></svg>' +
+    esc((state.config.languages.find((item) => item.code === state.lang) || {}).native || 'English') +
+    '<span class="caret" aria-hidden="true">▾</span></button>';
   state.sheets.forEach((sheet) => {
     html += viewSheet(sheet);
   });
@@ -378,7 +384,10 @@ function viewHome() {
   if (!state.home) return '<div class="home"><p class="greeting">' + esc(t('loading')) + '</p></div>';
   const plan = state.home.plan;
   const percent = plan.total ? Math.round((plan.done / plan.total) * 100) : 0;
-  const tasks = plan.tasks
+  const phone = window.matchMedia('(max-width: 859px)').matches;
+  const hidden = phone && !state.planExpanded ? Math.max(0, plan.tasks.length - 3) : 0;
+  const visibleTasks = hidden ? plan.tasks.slice(0, 3) : plan.tasks;
+  const tasks = visibleTasks
     .map(
       (task) =>
         '<div class="plan-task' + (task.done ? ' done' : '') + '">' +
@@ -423,7 +432,11 @@ function viewHome() {
     '<button class="btn btn-white" data-act="plan-continue">' + esc(t('plan_continue')) + '</button>' +
     '</div>' +
     '<div class="plan-tasks">' + tasks +
-    (plan.tasks.length > 4 ? '<div class="plan-more">+' + n(plan.tasks.length - 4) + '</div>' : '') +
+    (phone && plan.tasks.length > 3
+      ? '<button class="plan-more" data-act="plan-toggle">' +
+        esc(state.planExpanded ? t('plan_show_less') : t('plan_show_more', { n: n(plan.tasks.length - 3) })) +
+        '</button>'
+      : '') +
     '</div>' +
     '</div>' +
     '<div class="section-head"><h2>' + esc(t('subjects_title')) + '</h2>' +
@@ -460,7 +473,7 @@ function viewFocus() {
     ' stroke-dasharray="' + RING_C.toFixed(1) + '" stroke-dashoffset="' + offset.toFixed(1) + '"></circle>' +
     '</svg>' +
     '<div class="ring-center">' +
-    '<div class="ring-time ltr" id="ring-time">' + fmtTime(remaining) + '</div>' +
+    '<div class="ring-time ltr" id="ring-time">' + n(fmtTime(remaining)) + '</div>' +
     '<div class="ring-sub">' + esc(t('focus_session_of', { n: n(sessionNumber), total: n(target) })) + '</div>' +
     '</div></div>';
 
@@ -504,7 +517,7 @@ function viewFocus() {
       ? focus.sessions
           .map(
             (session) =>
-              '<span>' + (session.completed ? '✓ ' : '· ') + fmtTime(session.planned_seconds) + '</span>'
+              '<span>' + (session.completed ? '✓ ' : '· ') + n(fmtTime(session.planned_seconds)) + '</span>'
           )
           .join('')
       : '<span>' + esc(t('focus_none_today')) + '</span>') +
@@ -522,7 +535,7 @@ function updateRing() {
   const planned = active.planned_seconds || 1;
   const offset = RING_C * (1 - active.remaining_seconds / planned);
   ringValue.setAttribute('stroke-dashoffset', offset.toFixed(1));
-  ringTime.textContent = fmtTime(active.remaining_seconds);
+  ringTime.textContent = n(fmtTime(active.remaining_seconds));
 }
 
 function startTick() {
@@ -756,7 +769,7 @@ function viewQuiz() {
   const explain = answered
     ? '<div class="explain"><strong>' +
       esc(quiz.chosen === question.correct_index ? t('quiz_correct') : t('quiz_wrong')) +
-      '</strong> <span dir="auto">' + esc(question.explanation) + '</span>' +
+      '</strong><span dir="auto">' + esc(question.explanation) + '</span>' +
       '<span class="from">' + esc(t('quiz_from_page', { n: n(question.page) })) + ' · ' + esc(question.document_name) + '</span></div>'
     : '';
   const next = answered
@@ -1180,6 +1193,10 @@ document.addEventListener('click', async (event) => {
       toast(errText(error));
     }
     return;
+  }
+  if (act === 'plan-toggle') {
+    state.planExpanded = !state.planExpanded;
+    return render();
   }
   if (act === 'focus-duration') {
     state.duration = Number(target.dataset.min);

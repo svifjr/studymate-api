@@ -184,6 +184,10 @@ def build_quiz(sources: list[QuizSource], count: int = 5, seed: str = "") -> Qui
             if best is None:
                 continue
             term = best[2]
+            # One blank only: a term that appears twice would make two gaps
+            # share a single answer and the question would read as broken.
+            if len(re.findall(rf"(?<![\w\u0600-\u06FF]){re.escape(term)}(?![\w\u0600-\u06FF])", sentence, re.IGNORECASE)) != 1:
+                continue
             prompt = _blank_out(sentence, term)
             if BLANK not in prompt:
                 continue

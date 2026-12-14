@@ -178,7 +178,7 @@ def test_a_quiz_comes_from_the_document_and_is_scored_on_the_server(client, auth
     assert body["document_name"] == "lecture.pdf"
     assert body["questions"], "a quiz needs at least one question"
     for question in body["questions"]:
-        assert "____" in question["question"]
+        assert question["question"].count("____") == 1
         assert len(question["options"]) == 4
         assert len(set(question["options"])) == 4
         assert 0 <= question["correct_index"] <= 3

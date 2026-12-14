@@ -73,6 +73,8 @@ STRINGS = {
     "task_waiting": "Espera a que el PDF termine de leerse",
     "task_progress": "{progress}/{target}",
     "task_done": "Hecho",
+    "plan_show_more": "Ver las otras {n} tareas",
+    "plan_show_less": "Ver menos",
     # library
     "library_title": "Tu biblioteca",
     "library_upload_title": "Sube un apunte en PDF",

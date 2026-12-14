@@ -50,8 +50,8 @@ STRINGS = {
     "auth_switch_to_login": "عندك حساب؟ سجّل الدخول.",
     "auth_switch_to_signup": "معندكش حساب؟ اعمل واحد.",
     # home
-    "greet_morning": "صباح الفل",
-    "greet_evening": "مساء الفل",
+    "greet_morning": "صباح الخير",
+    "greet_evening": "مساء الخير",
     "home_headline": "جاهز لمذاكرة النهارده؟",
     "plan_title": "خطة اليوم",
     "plan_progress": "خلصت {done} من {total} مهام",
@@ -73,6 +73,8 @@ STRINGS = {
     "task_waiting": "استنى المحاضرة تخلص قراية",
     "task_progress": "{progress}/{target}",
     "task_done": "خلصت",
+    "plan_show_more": "شوف باقي المهام ({n})",
+    "plan_show_less": "اقفل",
     # library
     "library_title": "مكتبتك",
     "library_upload_title": "ارفع محاضرة PDF",
