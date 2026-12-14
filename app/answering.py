@@ -7,9 +7,12 @@ ranked chunks, scores their sentences against the question and returns the
 best sentences verbatim, each tagged with the document and page it came from.
 That keeps every answer traceable to a real line of the student's own notes.
 
-``openai`` sends the same chunks to any OpenAI-compatible chat completions
-endpoint and maps the ``[n]`` markers in the reply back to chunks. If the call
-fails, the service falls back to the extractive provider and says so.
+``ollama`` and ``openai`` send the same chunks to any OpenAI-compatible chat
+completions endpoint and map the ``[n]`` markers in the reply back to chunks.
+Ollama is the free local option: it runs on your machine at
+http://localhost:11434/v1, needs no account and no key, and answers from a model
+you pulled with ``ollama pull``. If the call fails, the service falls back to the
+extractive provider and says so.
 """
 
 from __future__ import annotations
@@ -204,6 +207,18 @@ _REFUSAL_MARKERS = (
 )
 
 
+def _rewrite_markers(text: str, renumber: dict[int, int]) -> str:
+    """Point the markers in the model's text at the renumbered citations."""
+
+    def replace(match: re.Match[str]) -> str:
+        marker = int(match.group(1))
+        return f"[{renumber[marker]}]" if marker in renumber else "\x00"
+
+    cleaned = re.sub(r"\[(\d+)\]", replace, text)
+    cleaned = re.sub(r"\s*\x00", "", cleaned).replace("\x00", "")
+    return re.sub(r"[ \t]{2,}", " ", cleaned).strip()
+
+
 def _looks_like_refusal(text: str) -> bool:
     lowered = text.lower()
     return any(marker in lowered for marker in _REFUSAL_MARKERS)
@@ -213,8 +228,13 @@ class AnswererError(RuntimeError):
     """The remote model could not produce an answer."""
 
 
-class OpenAIAnswerer:
-    """Asks any OpenAI-compatible chat completions endpoint, citing chunks by index."""
+class ChatCompletionsAnswerer:
+    """Asks any OpenAI-compatible chat completions endpoint, citing chunks by index.
+
+    Ollama and OpenAI share this request shape, so one class serves both. The
+    differences are the base URL, the model name and the key: Ollama ignores the
+    key, so it is optional here and the header is left out when it is empty.
+    """
 
     name = "openai"
 
@@ -228,17 +248,21 @@ class OpenAIAnswerer:
     def __init__(
         self,
         *,
-        api_key: str,
+        api_key: str = "",
         base_url: str = "https://api.openai.com/v1",
         model: str = "gpt-4o-mini",
         timeout_seconds: int = 30,
         max_sentences: int = 4,
+        provider_name: str = "openai",
+        min_answer_chars: int = 15,
     ) -> None:
         self.api_key = api_key
         self.base_url = base_url.rstrip("/")
         self.model = model
         self.timeout_seconds = timeout_seconds
         self.max_sentences = max_sentences
+        self.name = provider_name
+        self.min_answer_chars = min_answer_chars
 
     def _build_payload(self, question: str, ranked: list[ScoredChunk]) -> dict:
         blocks = []
@@ -260,14 +284,32 @@ class OpenAIAnswerer:
             ],
         }
 
+    def _headers(self) -> dict[str, str]:
+        headers = {"Content-Type": "application/json"}
+        if self.api_key:
+            headers["Authorization"] = f"Bearer {self.api_key}"
+        return headers
+
+    def _hint(self, status: int | None = None, body: str = "") -> str:
+        """A next step for the two mistakes people actually make with Ollama."""
+        if self.name == "ollama":
+            if status == 404 or "not found" in body.lower():
+                return (
+                    f" The model '{self.model}' is not available to Ollama. "
+                    f"Pull it first with: ollama pull {self.model}"
+                )
+            if status is None:
+                return (
+                    f" Could not reach Ollama at {self.base_url}. Start it with "
+                    "`ollama serve`, or open the Ollama app, then try again."
+                )
+        return ""
+
     def _post_json(self, path: str, payload: dict) -> dict:
         request = urllib.request.Request(
             f"{self.base_url}{path}",
             data=json.dumps(payload).encode("utf-8"),
-            headers={
-                "Authorization": f"Bearer {self.api_key}",
-                "Content-Type": "application/json",
-            },
+            headers=self._headers(),
             method="POST",
         )
         try:
@@ -275,9 +317,13 @@ class OpenAIAnswerer:
                 return json.loads(response.read().decode("utf-8"))
         except urllib.error.HTTPError as exc:
             body = exc.read().decode("utf-8", "replace")[:300]
-            raise AnswererError(f"model provider returned HTTP {exc.code}: {body}") from None
-        except (urllib.error.URLError, TimeoutError, ValueError) as exc:
-            raise AnswererError(f"model provider call failed: {exc}") from None
+            raise AnswererError(
+                f"model provider returned HTTP {exc.code}: {body}.{self._hint(exc.code, body)}"
+            ) from None
+        except (urllib.error.URLError, ConnectionError, TimeoutError, ValueError) as exc:
+            raise AnswererError(
+                f"model provider call failed: {exc}.{self._hint()}"
+            ) from None
 
     def answer(self, question: str, ranked: list[ScoredChunk]) -> AnswerResult:
         if not ranked:
@@ -293,16 +339,21 @@ class OpenAIAnswerer:
         markers = [int(value) for value in re.findall(r"\[(\d+)\]", text)]
         if not markers and _looks_like_refusal(text):
             return not_found(self.name)
-        citations: list[Citation] = []
-        seen: set[int] = set()
-        for marker in markers:
-            if marker in seen or not 1 <= marker <= len(ranked):
-                continue
-            seen.add(marker)
+
+        # Keep only markers that point at a passage we actually sent, and
+        # renumber them 1..n so the text and the citation list agree even when
+        # the model cites passage 3 before passage 1, or invents passage 7.
+        valid = [marker for marker in dict.fromkeys(markers) if 1 <= marker <= len(ranked)]
+        synthesised = not valid
+        if synthesised:
+            valid = [1]
+        renumber = {marker: index for index, marker in enumerate(valid, start=1)}
+        citations = []
+        for marker, index in renumber.items():
             item = ranked[marker - 1]
             citations.append(
                 Citation(
-                    marker=len(citations) + 1,
+                    marker=index,
                     document_id=item.chunk.document_id,
                     document_name=item.chunk.document_name,
                     page=item.chunk.page,
@@ -311,21 +362,16 @@ class OpenAIAnswerer:
                     score=item.score,
                 )
             )
-        if not citations:
-            # The model answered without markers: attribute it to the best chunk.
-            top = ranked[0]
-            citations = [
-                Citation(
-                    marker=1,
-                    document_id=top.chunk.document_id,
-                    document_name=top.chunk.document_name,
-                    page=top.chunk.page,
-                    chunk_id=top.chunk.id,
-                    snippet=_clip(top.chunk.text),
-                    score=top.score,
-                )
-            ]
-        return AnswerResult(answer=text, grounded=True, citations=citations, provider=self.name)
+
+        answer_text = _rewrite_markers(text, renumber)
+        letters = re.sub(r"[^A-Za-z0-9]", "", re.sub(r"\[\d+\]", "", answer_text))
+        if len(letters) < self.min_answer_chars:
+            raise AnswererError(
+                "the model returned no usable answer text, only a citation marker"
+            )
+        if synthesised:
+            answer_text = f"{answer_text.rstrip()} [1]"
+        return AnswerResult(answer=answer_text, grounded=True, citations=citations, provider=self.name)
 
 
 class FallbackAnswerer:
@@ -343,21 +389,30 @@ class FallbackAnswerer:
             logger.warning("Primary answerer failed, falling back to extractive: %s", exc)
             result = self.fallback.answer(question, ranked)
             result.provider = "extractive"
-            result.warning = f"The {getattr(self.primary, 'name', 'primary')} provider failed, so this answer was built locally: {exc}"
+            result.warning = (
+                f"The {getattr(self.primary, 'name', 'primary')} provider failed, so the "
+                f"local reader answered instead: {exc}"
+            )
             return result
 
 
 def build_answerer(settings) -> object:
-    """Pick the answer provider from settings."""
+    """Pick the answer provider from settings.
+
+    The extractive reader is the default and always works. Ollama and OpenAI are
+    both served through ChatCompletionsAnswerer, and both keep the extractive
+    reader as a fallback so a stopped Ollama degrades instead of breaking.
+    """
     extractive = ExtractiveAnswerer()
-    if settings.answer_provider == "openai":
-        return FallbackAnswerer(
-            OpenAIAnswerer(
-                api_key=settings.llm_api_key,
-                base_url=settings.llm_base_url,
-                model=settings.llm_model,
-                timeout_seconds=settings.llm_timeout_seconds,
-            ),
-            extractive,
-        )
-    return extractive
+    if settings.answer_provider not in ("ollama", "openai"):
+        return extractive
+    return FallbackAnswerer(
+        ChatCompletionsAnswerer(
+            api_key=settings.llm_api_key,
+            base_url=settings.llm_base_url,
+            model=settings.llm_model,
+            timeout_seconds=settings.llm_timeout_seconds,
+            provider_name=settings.answer_provider,
+        ),
+        extractive,
+    )

@@ -13,6 +13,7 @@ def test_health_and_index(client):
     body = health.json()
     assert body["status"] == "ok"
     assert body["answer_provider"] == "extractive"
+    assert body["answer_model"] is None
     assert body["documents"] == 0
 
     index = client.get("/")

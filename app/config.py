@@ -14,7 +14,15 @@ from pathlib import Path
 BASE_DIR = Path(__file__).resolve().parent.parent
 DEFAULT_DEV_SECRET = "dev-secret-change-me"
 
-ANSWER_PROVIDERS = ("extractive", "openai")
+ANSWER_PROVIDERS = ("extractive", "ollama", "openai")
+
+# Defaults that differ per provider. Ollama needs no key and is slow on the
+# first request while it loads the model, so it gets a longer timeout.
+PROVIDER_DEFAULTS = {
+    "extractive": {"base_url": "https://api.openai.com/v1", "model": "gpt-4o-mini", "timeout": 30},
+    "ollama": {"base_url": "http://localhost:11434/v1", "model": "llama3.2:3b", "timeout": 120},
+    "openai": {"base_url": "https://api.openai.com/v1", "model": "gpt-4o-mini", "timeout": 30},
+}
 
 
 class ConfigError(RuntimeError):
@@ -82,8 +90,15 @@ class Settings:
     def using_dev_secret(self) -> bool:
         return self.jwt_secret == DEFAULT_DEV_SECRET
 
+    @property
+    def is_local_model(self) -> bool:
+        """True when answers come from a model on this machine."""
+        return self.answer_provider == "ollama"
+
     @classmethod
     def from_env(cls) -> "Settings":
+        provider = _env_str("STUDYMATE_ANSWER_PROVIDER", "extractive").lower()
+        defaults = PROVIDER_DEFAULTS.get(provider, PROVIDER_DEFAULTS["extractive"])
         settings = cls(
             app_name="StudyMate API",
             version="1.0.0",
@@ -105,14 +120,12 @@ class Settings:
             ),
             default_top_k=_env_int("STUDYMATE_DEFAULT_TOP_K", 5, minimum=1),
             max_top_k=_env_int("STUDYMATE_MAX_TOP_K", 20, minimum=1),
-            answer_provider=_env_str("STUDYMATE_ANSWER_PROVIDER", "extractive").lower(),
+            answer_provider=provider,
             llm_api_key=_env_str("STUDYMATE_LLM_API_KEY", ""),
-            llm_base_url=_env_str(
-                "STUDYMATE_LLM_BASE_URL", "https://api.openai.com/v1"
-            ).rstrip("/"),
-            llm_model=_env_str("STUDYMATE_LLM_MODEL", "gpt-4o-mini"),
+            llm_base_url=_env_str("STUDYMATE_LLM_BASE_URL", defaults["base_url"]).rstrip("/"),
+            llm_model=_env_str("STUDYMATE_LLM_MODEL", defaults["model"]),
             llm_timeout_seconds=_env_int(
-                "STUDYMATE_LLM_TIMEOUT_SECONDS", 30, minimum=1
+                "STUDYMATE_LLM_TIMEOUT_SECONDS", defaults["timeout"], minimum=1
             ),
         )
         settings.validate()
@@ -136,5 +149,8 @@ class Settings:
         if self.answer_provider == "openai" and not self.llm_api_key:
             raise ConfigError(
                 "STUDYMATE_ANSWER_PROVIDER=openai requires STUDYMATE_LLM_API_KEY. "
-                "Leave the provider as 'extractive' to run without an API key."
+                "Use STUDYMATE_ANSWER_PROVIDER=ollama for free answers from a model "
+                "on this machine, or leave it as 'extractive' to quote your notes."
             )
+        # ollama needs no key for a local server, but a key is allowed because
+        # the same provider can point at Ollama's hosted endpoint.

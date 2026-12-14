@@ -8,7 +8,7 @@ from fastapi import FastAPI
 
 from .answering import build_answerer
 from .api import router
-from .config import Settings
+from .config import BASE_DIR, Settings
 from .db import Database
 from .errors import register_error_handlers
 
@@ -18,8 +18,26 @@ logging.basicConfig(
 )
 
 
+def load_dotenv_if_present() -> None:
+    """Read .env from the project root when it exists, so the file in .env.example works."""
+    env_file = BASE_DIR / ".env"
+    if not env_file.exists():
+        return
+    try:
+        from dotenv import load_dotenv
+    except ImportError:
+        logging.getLogger("studymate").warning(
+            "Found .env but python-dotenv is not installed. Install it with "
+            "`pip install python-dotenv`, or export the variables yourself."
+        )
+        return
+    load_dotenv(env_file)
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     """Create the app, apply migrations and wire up dependencies."""
+    if settings is None:
+        load_dotenv_if_present()
     settings = settings or Settings.from_env()
     db = Database(settings.database_path)
     applied = db.migrate()

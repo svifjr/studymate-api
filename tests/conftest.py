@@ -13,7 +13,7 @@ from reportlab.pdfgen import canvas
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from app.config import Settings  # noqa: E402
+from app.config import PROVIDER_DEFAULTS, Settings  # noqa: E402
 from app.factory import create_app  # noqa: E402
 
 PASSWORD = "lecture-notes-2026"
@@ -36,6 +36,8 @@ LECTURE_PAGES = [
 
 
 def make_settings(tmp_path: Path, **overrides) -> Settings:
+    provider = overrides.get("answer_provider", "extractive")
+    provider_defaults = PROVIDER_DEFAULTS[provider]
     values = dict(
         app_name="StudyMate API",
         version="1.0.0",
@@ -51,8 +53,8 @@ def make_settings(tmp_path: Path, **overrides) -> Settings:
         max_top_k=10,
         answer_provider="extractive",
         llm_api_key="",
-        llm_base_url="https://api.openai.com/v1",
-        llm_model="gpt-4o-mini",
+        llm_base_url=provider_defaults["base_url"],
+        llm_model=provider_defaults["model"],
         llm_timeout_seconds=10,
     )
     values.update(overrides)

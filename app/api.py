@@ -110,6 +110,9 @@ def health(settings: Settings = Depends(get_settings), db: Database = Depends(ge
         service=settings.app_name,
         version=settings.version,
         answer_provider=settings.answer_provider,
+        answer_model=(
+            settings.llm_model if settings.answer_provider != "extractive" else None
+        ),
         documents=documents,
         chunks=chunks,
     )
@@ -366,7 +369,9 @@ def ask(
     answerer = request.app.state.answerer
     ranked = bm25_rank(payload.question, chunks, top_k=top_k)
     if not ranked:
-        result = not_found(getattr(answerer, "name", "extractive"))
+        # Nothing in the notes shares a word with the question, so no provider
+        # was consulted. Report the provider the server is configured with.
+        result = not_found(settings.answer_provider)
     else:
         result = answerer.answer(payload.question, ranked)
 

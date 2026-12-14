@@ -139,5 +139,6 @@ class HealthOut(BaseModel):
     service: str
     version: str
     answer_provider: str
+    answer_model: str | None = None
     documents: int
     chunks: int

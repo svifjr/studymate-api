@@ -10,7 +10,7 @@ from app.answering import (
     content_terms,
     ExtractiveAnswerer,
     FallbackAnswerer,
-    OpenAIAnswerer,
+    ChatCompletionsAnswerer,
     not_found,
 )
 from app.chunking import chunk_pages, count_tokens, split_sentences
@@ -169,7 +169,7 @@ def test_extractive_answer_without_any_match_is_not_grounded():
 
 
 def test_openai_answerer_sends_context_and_maps_markers(monkeypatch):
-    answerer = OpenAIAnswerer(api_key="test-key", model="test-model")
+    answerer = ChatCompletionsAnswerer(api_key="test-key", model="test-model")
     captured: dict = {}
 
     def fake_post(path, payload):
@@ -193,7 +193,7 @@ def test_openai_answerer_sends_context_and_maps_markers(monkeypatch):
 
 
 def test_openai_answerer_treats_a_refusal_as_not_grounded(monkeypatch):
-    answerer = OpenAIAnswerer(api_key="test-key")
+    answerer = ChatCompletionsAnswerer(api_key="test-key")
     monkeypatch.setattr(
         answerer,
         "_post_json",
@@ -204,7 +204,7 @@ def test_openai_answerer_treats_a_refusal_as_not_grounded(monkeypatch):
 
 
 def test_openai_answerer_raises_on_a_broken_response(monkeypatch):
-    answerer = OpenAIAnswerer(api_key="test-key")
+    answerer = ChatCompletionsAnswerer(api_key="test-key")
     monkeypatch.setattr(answerer, "_post_json", lambda path, payload: {"unexpected": True})
     with pytest.raises(AnswererError):
         answerer.answer("office hours", [scored(1, 1, "Office hours are Tuesday.")])
@@ -283,3 +283,276 @@ def test_one_shared_word_is_not_enough_to_answer():
     result = ExtractiveAnswerer().answer("Who teaches the operating systems course?", ranked)
     assert result.grounded is False
     assert result.citations == []
+
+
+# --- the local model path (Ollama) ------------------------------------------
+
+import http.server  # noqa: E402
+import io  # noqa: E402
+import json  # noqa: E402
+import pathlib  # noqa: E402
+import tempfile  # noqa: E402
+import threading  # noqa: E402
+import urllib.request  # noqa: E402
+
+from app.answering import build_answerer  # noqa: E402
+from app.config import ConfigError, Settings  # noqa: E402
+
+
+def settings_for(provider: str, **overrides) -> Settings:
+    from conftest import make_settings
+
+    return make_settings(pathlib.Path(tempfile.mkdtemp()), answer_provider=provider, **overrides)
+
+
+def test_ollama_needs_no_api_key_and_gets_its_own_defaults(monkeypatch):
+    monkeypatch.setenv("STUDYMATE_ANSWER_PROVIDER", "ollama")
+    for name in ("STUDYMATE_LLM_BASE_URL", "STUDYMATE_LLM_MODEL", "STUDYMATE_LLM_TIMEOUT_SECONDS"):
+        monkeypatch.delenv(name, raising=False)
+    settings = Settings.from_env()
+    assert settings.answer_provider == "ollama"
+    assert settings.llm_base_url == "http://localhost:11434/v1"
+    assert settings.llm_model == "llama3.2:3b"
+    assert settings.llm_timeout_seconds == 120
+    assert settings.llm_api_key == ""
+    assert settings.is_local_model is True
+
+
+def test_openai_still_requires_a_key(monkeypatch):
+    monkeypatch.setenv("STUDYMATE_ANSWER_PROVIDER", "openai")
+    monkeypatch.delenv("STUDYMATE_LLM_API_KEY", raising=False)
+    with pytest.raises(ConfigError):
+        Settings.from_env()
+
+
+def test_unknown_provider_is_rejected(monkeypatch):
+    monkeypatch.setenv("STUDYMATE_ANSWER_PROVIDER", "gpt5-magic")
+    with pytest.raises(ConfigError):
+        Settings.from_env()
+
+
+def test_build_answerer_choices():
+    assert isinstance(build_answerer(settings_for("extractive")), ExtractiveAnswerer)
+    ollama = build_answerer(settings_for("ollama", llm_model="llama3.2:3b"))
+    assert isinstance(ollama, FallbackAnswerer)
+    assert ollama.primary.name == "ollama"
+    assert ollama.primary.base_url == "http://localhost:11434/v1"
+    assert ollama.primary.model == "llama3.2:3b"
+    assert ollama.primary.api_key == ""
+
+
+def test_no_authorization_header_when_there_is_no_key(monkeypatch):
+    answerer = ChatCompletionsAnswerer(base_url="http://localhost:11434/v1", provider_name="ollama")
+    seen: dict = {}
+
+    class FakeResponse:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self):
+            return json.dumps({"choices": [{"message": {"content": "Office hours are Tuesday [1]."}}]}).encode()
+
+    def fake_urlopen(request, timeout=None):
+        seen["request"] = request
+        seen["timeout"] = timeout
+        return FakeResponse()
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    result = answerer.answer("office hours", [scored(1, 2, "Office hours are Tuesday.")])
+
+    assert seen["request"].get_header("Authorization") is None
+    assert seen["request"].get_header("Content-type") == "application/json"
+    assert seen["request"].full_url == "http://localhost:11434/v1/chat/completions"
+    assert result.provider == "ollama"
+    assert [citation.page for citation in result.citations] == [2]
+
+
+def test_authorization_header_is_sent_when_a_key_exists(monkeypatch):
+    answerer = ChatCompletionsAnswerer(api_key="secret-key", provider_name="openai")
+    seen: dict = {}
+
+    class FakeResponse:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self):
+            return json.dumps({"choices": [{"message": {"content": "Office hours are on Tuesday [1]."}}]}).encode()
+
+    def fake_urlopen(request, timeout=None):
+        seen["request"] = request
+        return FakeResponse()
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    answerer.answer("office hours", [scored(1, 2, "Office hours are Tuesday.")])
+    assert seen["request"].get_header("Authorization") == "Bearer secret-key"
+
+
+def test_ollama_model_not_pulled_gets_a_useful_message(monkeypatch):
+    import urllib.error
+
+    answerer = ChatCompletionsAnswerer(base_url="http://localhost:11434/v1", model="llama3.2:3b", provider_name="ollama")
+
+    def fake_urlopen(request, timeout=None):
+        raise urllib.error.HTTPError(
+            request.full_url, 404, "Not Found", {}, io.BytesIO(b'{"error":"model \'llama3.2:3b\' not found"}')
+        )
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    with pytest.raises(AnswererError) as error:
+        answerer.answer("office hours", [scored(1, 2, "Office hours are Tuesday.")])
+    assert "ollama pull llama3.2:3b" in str(error.value)
+
+
+def test_ollama_not_running_gets_a_useful_message():
+    # port 1 on localhost refuses connections, which is what a stopped Ollama looks like
+    answerer = ChatCompletionsAnswerer(
+        base_url="http://127.0.0.1:1/v1", timeout_seconds=2, provider_name="ollama"
+    )
+    with pytest.raises(AnswererError) as error:
+        answerer.answer("office hours", [scored(1, 2, "Office hours are Tuesday.")])
+    assert "ollama serve" in str(error.value)
+
+
+def test_falling_back_when_ollama_is_not_running():
+    answerer = build_answerer(settings_for("ollama"))
+    result = answerer.answer("Where are office hours?", [scored(1, 2, "Office hours are in room B204.")])
+    assert result.grounded is True
+    assert result.provider == "extractive"
+    assert result.warning and "ollama" in result.warning
+    assert "B204" in result.answer
+
+
+class _FakeOllama(http.server.BaseHTTPRequestHandler):
+    """A stand-in for Ollama's /v1/chat/completions, over a real socket."""
+
+    received: dict = {}
+
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length", 0))
+        body = json.loads(self.rfile.read(length).decode())
+        type(self).received = {
+            "path": self.path,
+            "authorization": self.headers.get("Authorization"),
+            "body": body,
+        }
+        reply = {
+            "id": "chatcmpl-1",
+            "object": "chat.completion",
+            "model": body.get("model"),
+            "choices": [
+                {
+                    "index": 0,
+                    "message": {
+                        "role": "assistant",
+                        "content": "Office hours are every Tuesday in room B204 [1]. The final exam is worth 60 percent [2].",
+                    },
+                    "finish_reason": "stop",
+                }
+            ],
+        }
+        payload = json.dumps(reply).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
+
+    def log_message(self, *args):
+        pass
+
+
+def test_answerer_over_a_real_socket_against_a_stubbed_ollama():
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _FakeOllama)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        answerer = ChatCompletionsAnswerer(
+            base_url=f"http://127.0.0.1:{port}/v1", model="llama3.2:3b", provider_name="ollama"
+        )
+        ranked = [
+            scored(1, 3, "Office hours are every Tuesday from 14:00 to 16:00 in room B204."),
+            scored(2, 3, "The final exam is worth 60 percent of the grade.", score=0.5),
+        ]
+        result = answerer.answer("office hours and the final exam", ranked)
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    assert _FakeOllama.received["path"] == "/v1/chat/completions"
+    assert _FakeOllama.received["authorization"] is None
+    assert _FakeOllama.received["body"]["model"] == "llama3.2:3b"
+    assert _FakeOllama.received["body"]["messages"][0]["role"] == "system"
+    assert "page 3" in _FakeOllama.received["body"]["messages"][1]["content"]
+    assert result.grounded is True
+    assert result.provider == "ollama"
+    assert [citation.marker for citation in result.citations] == [1, 2]
+    assert result.answer.startswith("Office hours are every Tuesday")
+
+
+def test_a_reply_that_is_only_a_marker_is_rejected(monkeypatch):
+    answerer = ChatCompletionsAnswerer(provider_name="ollama")
+    monkeypatch.setattr(
+        answerer, "_post_json", lambda path, payload: {"choices": [{"message": {"content": "[1]"}}]}
+    )
+    with pytest.raises(AnswererError):
+        answerer.answer("office hours", [scored(1, 3, "Office hours are Tuesday in room B204.")])
+
+
+def test_marker_only_reply_falls_back_to_the_quoted_answer():
+    class MarkerOnly:
+        name = "ollama"
+
+        def answer(self, question, ranked):
+            raise AnswererError("the model returned no usable answer text")
+
+    result = FallbackAnswerer(MarkerOnly(), ExtractiveAnswerer()).answer(
+        "Where are office hours?", [scored(1, 2, "Office hours are in room B204.")]
+    )
+    assert result.grounded is True
+    assert result.provider == "extractive"
+    assert "B204" in result.answer
+    assert result.warning
+
+
+def test_invented_marker_is_dropped_and_the_citation_is_renumbered(monkeypatch):
+    answerer = ChatCompletionsAnswerer()
+    monkeypatch.setattr(
+        answerer,
+        "_post_json",
+        lambda path, payload: {
+            "choices": [{"message": {"content": "Office hours are Tuesday in room B204 [7]."}}]
+        },
+    )
+    result = answerer.answer("office hours", [scored(1, 3, "Office hours are Tuesday in room B204.")])
+    assert [citation.marker for citation in result.citations] == [1]
+    assert result.citations[0].page == 3
+    assert "[7]" not in result.answer
+    assert result.answer.endswith("[1]")
+
+
+def test_markers_are_renumbered_in_the_order_they_first_appear(monkeypatch):
+    answerer = ChatCompletionsAnswerer()
+    monkeypatch.setattr(
+        answerer,
+        "_post_json",
+        lambda path, payload: {
+            "choices": [
+                {"message": {"content": "The exam is worth 60 percent [2]. Office hours are Tuesday [1]."}}
+            ]
+        },
+    )
+    result = answerer.answer(
+        "office hours and exam",
+        [scored(1, 3, "Office hours are Tuesday."), scored(2, 3, "The exam is worth 60 percent.")],
+    )
+    assert [citation.marker for citation in result.citations] == [1, 2]
+    assert result.citations[0].page == 3
+    assert result.answer.startswith("The exam is worth 60 percent [1]")
+    assert result.answer.endswith("Office hours are Tuesday [2].")
