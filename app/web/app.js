@@ -893,7 +893,7 @@ function viewSheet(sheet) {
       '<form id="upload-form" class="field">' +
       '<div class="field"><label for="upload-file">' + esc(t('library_upload_title')) + '</label>' +
       '<label class="btn btn-ghost btn-block" id="upload-label" for="upload-file">' + esc(t('choose_file')) + '</label>' +
-      '<input class="file-input hidden" id="upload-file" type="file" accept="application/pdf,.pdf" multiple></div>' +
+      '<input class="file-input file-hidden" id="upload-file" type="file" accept="application/pdf,.pdf" multiple></div>' +
       '<div class="form-hint">' + esc(t('upload_batch_hint')) + '</div>' +
       '<div class="field"><label for="upload-subject">' + esc(t('subject_pick')) + '</label>' +
       '<select class="select" id="upload-subject" style="max-width:none">' + subjectOptions + '</select></div>' +

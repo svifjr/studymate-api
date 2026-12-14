@@ -553,6 +553,9 @@ body[data-screen="focus"] .tabbar { display: none; }
   font-size: 15px;
 }
 .file-input { padding: 10px 12px; }
+/* The real input stays in the page for the picker and for the keyboard, but the
+   button he sees is ours, so the browser's English widget never shows. */
+.file-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .tabs { display: flex; gap: 6px; background: #eef0f7; padding: 4px; border-radius: 14px; }
 .tabs button {
   flex: 1;
